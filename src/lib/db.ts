@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import type {
   ButtonAudit,
@@ -140,9 +141,12 @@ async function tursoExecute(
 }
 
 function getLocalDbPath(): string {
-  const dataDir = path.join(process.cwd(), "data");
-  fs.mkdirSync(dataDir, { recursive: true });
-  return path.join(dataDir, "local-db.json");
+  const baseDir =
+    process.env.VERCEL === "1"
+      ? path.join(os.tmpdir(), "webqa-data")
+      : path.join(process.cwd(), "data");
+  fs.mkdirSync(baseDir, { recursive: true });
+  return path.join(baseDir, "local-db.json");
 }
 
 function getStarterTargets(): CreateTargetInput[] {

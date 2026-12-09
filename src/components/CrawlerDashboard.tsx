@@ -13,6 +13,8 @@ interface CrawlerDashboardProps {
   initialActiveRun: CrawlRunRecord | null;
   initialResults: CrawlResultRecord[];
   initialAlertEmail: string;
+  initialError?: string | null;
+  isVercelWithoutTurso?: boolean;
   emailProvider: "resend" | "smtp" | "none";
   dbMode: "turso" | "local_json";
   telegramConfigured: boolean;
@@ -24,6 +26,8 @@ export function CrawlerDashboard({
   initialActiveRun,
   initialResults,
   initialAlertEmail,
+  initialError = null,
+  isVercelWithoutTurso = false,
   emailProvider,
   dbMode,
   telegramConfigured,
@@ -64,7 +68,16 @@ export function CrawlerDashboard({
   const [banner, setBanner] = useState<{
     type: "success" | "error";
     text: string;
-  } | null>(null);
+  } | null>(
+    initialError
+      ? { type: "error", text: initialError }
+      : isVercelWithoutTurso
+        ? {
+            type: "error",
+            text: "Turso DB is not configured yet on Vercel. Using temporary /tmp storage — add TURSO_DATABASE_URL & TURSO_AUTH_TOKEN in Vercel Environment Variables for permanent storage.",
+          }
+        : null
+  );
 
   const detectedBulkCount = useMemo(() => {
     return bulkLinks

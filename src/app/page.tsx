@@ -9,14 +9,43 @@ import {
 } from "@/lib/db";
 import { getEmailProviderName } from "@/lib/email";
 import { isTelegramConfigured } from "@/lib/telegram";
+import type {
+  CrawlResultRecord,
+  CrawlRunRecord,
+  CrawlTarget,
+} from "@/types/crawler";
 
 async function DashboardLoader() {
-  const [targets, runs, latest, alertEmail] = await Promise.all([
-    listTargets(false),
-    listRecentRuns(15),
-    getRunWithResults(),
-    getAlertEmail(),
-  ]);
+  const dbMode = getDbMode();
+  let targets: CrawlTarget[] = [];
+  let runs: CrawlRunRecord[] = [];
+  let latest: { run: CrawlRunRecord | null; results: CrawlResultRecord[] } = {
+    run: null,
+    results: [],
+  };
+  let alertEmail = "";
+  let initialError: string | null = null;
+
+  try {
+    const [t, r, l, email] = await Promise.all([
+      listTargets(false),
+      listRecentRuns(15),
+      getRunWithResults(),
+      getAlertEmail(),
+    ]);
+    targets = t;
+    runs = r;
+    latest = l;
+    alertEmail = email;
+  } catch (err) {
+    initialError =
+      err instanceof Error
+        ? err.message
+        : "Database connection failed. Check TURSO_DATABASE_URL and TURSO_AUTH_TOKEN.";
+  }
+
+  const isVercelWithoutTurso =
+    process.env.VERCEL === "1" && dbMode !== "turso";
 
   return (
     <CrawlerDashboard
@@ -25,8 +54,10 @@ async function DashboardLoader() {
       initialActiveRun={latest.run}
       initialResults={latest.results}
       initialAlertEmail={alertEmail}
+      initialError={initialError}
+      isVercelWithoutTurso={isVercelWithoutTurso}
       emailProvider={getEmailProviderName()}
-      dbMode={getDbMode()}
+      dbMode={dbMode}
       telegramConfigured={isTelegramConfigured()}
     />
   );
