@@ -87,6 +87,8 @@ export function CrawlerDashboard({
   const [quickAutoName, setQuickAutoName] = useState("");
   const [quickAutoUrl, setQuickAutoUrl] = useState("");
   const [savingQuickAuto, setSavingQuickAuto] = useState(false);
+  const [showAdvancedLinkTools, setShowAdvancedLinkTools] = useState(false);
+  const [showSavedFiles, setShowSavedFiles] = useState(false);
 
   // Edit Target Inline State
   const [editingTarget, setEditingTarget] = useState<CrawlTarget | null>(null);
@@ -1386,15 +1388,20 @@ export function CrawlerDashboard({
           </button>
 
           <div className="grid gap-6 lg:grid-cols-12">
-            {/* Left: Add Links + File Import / Save */}
+            {/* Left: Simple Add Links Card */}
             <form
               onSubmit={handleAddTargets}
               className="space-y-4 rounded-3xl border border-slate-200 bg-white p-6 shadow-xs dark:border-slate-800 dark:bg-slate-900 lg:col-span-5"
             >
               <div className="flex items-center justify-between">
-                <h2 className="text-lg font-bold text-slate-900 dark:text-white">
-                  Add &amp; Save Webpage Links
-                </h2>
+                <div>
+                  <h2 className="text-lg font-bold text-slate-900 dark:text-white">
+                    Add Links
+                  </h2>
+                  <p className="text-xs text-slate-500 dark:text-slate-400">
+                    Paste URLs below and click Save.
+                  </p>
+                </div>
                 <div className="inline-flex rounded-lg bg-slate-100 p-0.5 text-xs font-semibold dark:bg-slate-800">
                   <button
                     type="button"
@@ -1405,7 +1412,7 @@ export function CrawlerDashboard({
                         : "text-slate-600 dark:text-slate-400"
                     }`}
                   >
-                    Multiple Links
+                    Multiple
                   </button>
                   <button
                     type="button"
@@ -1416,66 +1423,48 @@ export function CrawlerDashboard({
                         : "text-slate-600 dark:text-slate-400"
                     }`}
                   >
-                    Single Link
+                    Single
                   </button>
                 </div>
               </div>
 
-              {/* File Import Bar */}
-              <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-dashed border-slate-300 bg-slate-50 px-3.5 py-2.5 text-xs dark:border-slate-700 dark:bg-slate-800/60">
-                <span className="font-medium text-slate-700 dark:text-slate-300">
-                  Load from <code>.txt</code> / <code>.csv</code> /{" "}
-                  <code>.json</code> file:
-                </span>
-                <label className="cursor-pointer rounded-lg bg-white px-3 py-1.5 font-semibold text-slate-800 ring-1 ring-slate-300 hover:bg-slate-100 dark:bg-slate-700 dark:text-slate-100 dark:ring-slate-600 dark:hover:bg-slate-600">
-                  Choose File
-                  <input
-                    type="file"
-                    accept=".txt,.csv,.json"
-                    onChange={handleImportFile}
-                    className="hidden"
-                  />
-                </label>
-              </div>
-
               {addMode === "bulk" ? (
                 <div>
-                  <div className="mb-1 flex items-center justify-between">
+                  <div className="mb-1.5 flex items-center justify-between">
                     <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">
-                      Paste Multiple URLs (one per line) *
+                      Website URLs (one per line)
                     </label>
                     <span className="text-[11px] font-medium text-emerald-700 dark:text-emerald-400">
-                      {parsedBulkPreview.validItems.length} valid /{" "}
-                      {parsedBulkPreview.totalLines} lines
+                      {parsedBulkPreview.validItems.length} valid link(s)
                     </span>
                   </div>
                   <textarea
                     required
-                    rows={5}
+                    rows={6}
                     value={bulkLinks}
                     onChange={(e) => setBulkLinks(e.target.value)}
-                    placeholder={`https://yoursite.com/offer-1\nhttps://yoursite.com/offer-2\nCheckout 3 | https://yoursite.com/offer-3`}
-                    className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 font-mono text-xs leading-relaxed focus:border-slate-900 focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:placeholder:text-slate-500"
+                    placeholder={`https://yoursite.com/page-1\nhttps://yoursite.com/page-2\nOffer Page | https://yoursite.com/offer`}
+                    className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 font-mono text-xs leading-relaxed focus:border-slate-900 focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:placeholder:text-slate-500"
                   />
                 </div>
               ) : (
-                <>
+                <div className="space-y-3">
                   <div>
                     <label className="mb-1 block text-xs font-semibold text-slate-700 dark:text-slate-300">
-                      Page Name *
+                      Page Name
                     </label>
                     <input
                       required
                       type="text"
                       value={name}
                       onChange={(e) => setName(e.target.value)}
-                      placeholder="Pricing Checkout Page"
+                      placeholder="Checkout Page"
                       className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm focus:border-slate-900 focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
                     />
                   </div>
                   <div>
                     <label className="mb-1 block text-xs font-semibold text-slate-700 dark:text-slate-300">
-                      Full URL *
+                      Website URL
                     </label>
                     <input
                       required
@@ -1486,110 +1475,50 @@ export function CrawlerDashboard({
                       className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm focus:border-slate-900 focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
                     />
                   </div>
-                </>
+                </div>
               )}
 
-              <div className="grid gap-3 sm:grid-cols-2">
-                <div>
-                  <label className="mb-1 block text-xs font-semibold text-slate-700 dark:text-slate-300">
-                    Expected HTTP Codes
-                  </label>
-                  <input
-                    type="text"
-                    value={expectedStatuses}
-                    onChange={(e) => setExpectedStatuses(e.target.value)}
-                    placeholder="200,201"
-                    className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs focus:border-slate-900 focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
-                  />
-                </div>
-                <div>
-                  <label className="mb-1 block text-xs font-semibold text-slate-700 dark:text-slate-300">
-                    Required Keyword (optional)
-                  </label>
-                  <input
-                    type="text"
-                    value={requiredText}
-                    onChange={(e) => setRequiredText(e.target.value)}
-                    placeholder="e.g. Buy Now"
-                    className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs focus:border-slate-900 focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
-                  />
-                </div>
-              </div>
-
-              <div className="space-y-2 pt-1 text-xs">
-                <label className="flex items-center gap-2 font-medium text-slate-800 dark:text-slate-200">
-                  <input
-                    type="checkbox"
-                    checked={checkButtons}
-                    onChange={(e) => setCheckButtons(e.target.checked)}
-                  />
-                  Audit buttons (disabled, empty labels, broken hrefs)
-                </label>
-
-                {checkButtons && (
-                  <div className="ml-5 space-y-2 border-l-2 border-slate-200 pl-3 dark:border-slate-700">
-                    <label className="flex items-center gap-2 font-medium text-slate-800 dark:text-slate-200">
-                      <input
-                        type="checkbox"
-                        checked={checkSameButtonLink}
-                        onChange={(e) =>
-                          setCheckSameButtonLink(e.target.checked)
-                        }
-                      />
-                      Verify all buttons contain the SAME link
-                    </label>
+              {/* Simple 2x2 QA Check Pills */}
+              <div>
+                <p className="mb-2 text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                  What to Check Automatically
+                </p>
+                <div className="grid grid-cols-2 gap-2 text-xs">
+                  <label className="flex items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 font-medium text-slate-800 dark:border-slate-700 dark:bg-slate-800/70 dark:text-slate-200 cursor-pointer">
                     <input
-                      type="text"
-                      value={expectedButtonLink}
-                      onChange={(e) => setExpectedButtonLink(e.target.value)}
-                      placeholder="Optional expected link (blank = auto-match)"
-                      className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs focus:border-slate-900 focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
+                      type="checkbox"
+                      checked={checkButtons}
+                      onChange={(e) => setCheckButtons(e.target.checked)}
                     />
+                    Button Errors
+                  </label>
+                  <label className="flex items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 font-medium text-slate-800 dark:border-slate-700 dark:bg-slate-800/70 dark:text-slate-200 cursor-pointer">
                     <input
-                      type="text"
-                      value={buttonSelector}
-                      onChange={(e) => setButtonSelector(e.target.value)}
-                      placeholder="Optional button CSS selector (e.g. .cta-btn)"
-                      className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs focus:border-slate-900 focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
+                      type="checkbox"
+                      checked={checkSameButtonLink}
+                      onChange={(e) =>
+                        setCheckSameButtonLink(e.target.checked)
+                      }
                     />
-                  </div>
-                )}
-
-                <label className="flex items-center gap-2 font-medium text-slate-800 dark:text-slate-200">
-                  <input
-                    type="checkbox"
-                    checked={checkTimers}
-                    onChange={(e) => setCheckTimers(e.target.checked)}
-                  />
-                  Check countdown timer (ticking vs frozen/expired)
-                </label>
-                {checkTimers && (
-                  <input
-                    type="text"
-                    value={timerSelector}
-                    onChange={(e) => setTimerSelector(e.target.value)}
-                    placeholder="Optional timer CSS selector (e.g. .countdown)"
-                    className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs focus:border-slate-900 focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
-                  />
-                )}
-
-                <label className="flex items-center gap-2 font-medium text-slate-800 dark:text-slate-200">
-                  <input
-                    type="checkbox"
-                    checked={checkPaymentLinks}
-                    onChange={(e) => setCheckPaymentLinks(e.target.checked)}
-                  />
-                  Check payment links (HTTPS, 404/505, expired session)
-                </label>
-                {checkPaymentLinks && (
-                  <input
-                    type="text"
-                    value={paymentSelector}
-                    onChange={(e) => setPaymentSelector(e.target.value)}
-                    placeholder="Optional payment button CSS selector"
-                    className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs focus:border-slate-900 focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
-                  />
-                )}
+                    Same Button Link
+                  </label>
+                  <label className="flex items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 font-medium text-slate-800 dark:border-slate-700 dark:bg-slate-800/70 dark:text-slate-200 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={checkTimers}
+                      onChange={(e) => setCheckTimers(e.target.checked)}
+                    />
+                    Timers
+                  </label>
+                  <label className="flex items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 font-medium text-slate-800 dark:border-slate-700 dark:bg-slate-800/70 dark:text-slate-200 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={checkPaymentLinks}
+                      onChange={(e) => setCheckPaymentLinks(e.target.checked)}
+                    />
+                    Payment Links
+                  </label>
+                </div>
               </div>
 
               <button
@@ -1604,136 +1533,163 @@ export function CrawlerDashboard({
                     : "Save Link to Automation"}
               </button>
               <p className="text-center text-[11px] text-slate-500 dark:text-slate-400">
-                Automatically saved in Automation Links &amp; &quot;Automation
-                Links (Always Saved)&quot; archive for all future runs.
+                Always saved for twice-daily runs &amp; future reuse.
               </p>
 
-              {/* Save as Reusable File Box */}
-              <div className="space-y-2 rounded-2xl border border-slate-200 bg-slate-50 p-4 dark:border-slate-700 dark:bg-slate-800/60">
-                <p className="text-xs font-bold text-slate-900 dark:text-white">
-                  Save Links as File for Later Reuse
-                </p>
-                <div className="flex gap-2">
-                  <input
-                    type="text"
-                    value={saveFileName}
-                    onChange={(e) => setSaveFileName(e.target.value)}
-                    placeholder="File name (e.g. Main Funnel)"
-                    className="flex-1 rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs focus:border-slate-900 focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
-                  />
-                  <button
-                    type="button"
-                    disabled={savingList}
-                    onClick={handleSaveAsFileCollection}
-                    className="rounded-xl bg-indigo-600 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-indigo-700 disabled:opacity-50 cursor-pointer"
-                  >
-                    {savingList ? "Saving..." : "Save to Cloud"}
-                  </button>
-                </div>
-                <div className="flex flex-wrap gap-2 pt-1">
-                  <button
-                    type="button"
-                    onClick={() => handleDownloadTargetsFile("txt")}
-                    className="rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700 cursor-pointer"
-                  >
-                    Download .TXT File
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => handleDownloadTargetsFile("json")}
-                    className="rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700 cursor-pointer"
-                  >
-                    Download .JSON File
-                  </button>
-                </div>
-              </div>
-            </form>
+              {/* Collapsible Advanced Options & File Import/Export */}
+              <div className="border-t border-slate-200 pt-3 dark:border-slate-800">
+                <button
+                  type="button"
+                  onClick={() =>
+                    setShowAdvancedLinkTools(!showAdvancedLinkTools)
+                  }
+                  className="flex w-full items-center justify-between text-xs font-semibold text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white cursor-pointer"
+                >
+                  <span>Advanced Rules &amp; File Import / Backup</span>
+                  <span>{showAdvancedLinkTools ? "▲ Hide" : "▼ Show"}</span>
+                </button>
 
-            {/* Right: Saved Files + Active Targets */}
-            <div className="space-y-6 lg:col-span-7">
-              {/* Saved Link Files */}
-              <div className="rounded-3xl border border-slate-200 bg-white p-6 shadow-xs dark:border-slate-800 dark:bg-slate-900">
-                <h2 className="text-lg font-bold text-slate-900 dark:text-white">
-                  Saved Link Files ({savedLists.length})
-                </h2>
-                <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-                  Load any saved file into your active monitor with one click.
-                </p>
+                {showAdvancedLinkTools && (
+                  <div className="mt-3 space-y-3 rounded-2xl border border-slate-200 bg-slate-50 p-3.5 text-xs dark:border-slate-700 dark:bg-slate-800/60">
+                    {/* Import File */}
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="font-medium text-slate-700 dark:text-slate-300">
+                        Import <code>.txt</code> / <code>.csv</code> /{" "}
+                        <code>.json</code>:
+                      </span>
+                      <label className="cursor-pointer rounded-lg bg-white px-2.5 py-1 font-semibold text-slate-800 ring-1 ring-slate-300 hover:bg-slate-100 dark:bg-slate-700 dark:text-slate-100 dark:ring-slate-600 dark:hover:bg-slate-600">
+                        Choose File
+                        <input
+                          type="file"
+                          accept=".txt,.csv,.json"
+                          onChange={handleImportFile}
+                          className="hidden"
+                        />
+                      </label>
+                    </div>
 
-                {savedLists.length === 0 ? (
-                  <p className="mt-4 rounded-xl border border-dashed border-slate-200 p-4 text-center text-xs text-slate-500 dark:border-slate-700 dark:text-slate-400">
-                    No saved link files yet. Paste links or click &quot;Save to
-                    Cloud&quot; on the left to store a reusable link file.
-                  </p>
-                ) : (
-                  <div className="mt-4 divide-y divide-slate-100 dark:divide-slate-800">
-                    {savedLists.map((list) => (
-                      <div
-                        key={list.id}
-                        className="flex flex-wrap items-center justify-between gap-3 py-3"
-                      >
-                        <div>
-                          <p className="text-sm font-semibold text-slate-900 dark:text-white">
-                            {list.name}
-                          </p>
-                          <p className="text-xs text-slate-500 dark:text-slate-400">
-                            {list.links_json.length} link(s) • Saved{" "}
-                            {new Date(list.created_at).toLocaleDateString()}
-                          </p>
-                        </div>
-                        <div className="flex items-center gap-2">
-                          <button
-                            type="button"
-                            onClick={() => handleLoadSavedList(list)}
-                            className="rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white hover:bg-slate-800 dark:bg-indigo-600 dark:hover:bg-indigo-700 cursor-pointer"
-                          >
-                            Load Links
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() =>
-                              downloadFile(
-                                `${list.name.toLowerCase().replace(/\s+/g, "-")}.json`,
-                                JSON.stringify(list.links_json, null, 2),
-                                "application/json"
-                              )
-                            }
-                            className="rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800 cursor-pointer"
-                          >
-                            Download
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => handleDeleteSavedList(list.id)}
-                            className="rounded-lg border border-rose-200 px-3 py-1.5 text-xs font-medium text-rose-700 hover:bg-rose-50 dark:border-rose-900/60 dark:text-rose-400 dark:hover:bg-rose-950/40 cursor-pointer"
-                          >
-                            Delete
-                          </button>
-                        </div>
+                    <div className="grid gap-2 sm:grid-cols-2">
+                      <div>
+                        <label className="mb-1 block text-[11px] font-semibold text-slate-600 dark:text-slate-400">
+                          Expected HTTP Codes
+                        </label>
+                        <input
+                          type="text"
+                          value={expectedStatuses}
+                          onChange={(e) => setExpectedStatuses(e.target.value)}
+                          placeholder="200,201"
+                          className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
+                        />
                       </div>
-                    ))}
+                      <div>
+                        <label className="mb-1 block text-[11px] font-semibold text-slate-600 dark:text-slate-400">
+                          Required Keyword
+                        </label>
+                        <input
+                          type="text"
+                          value={requiredText}
+                          onChange={(e) => setRequiredText(e.target.value)}
+                          placeholder="e.g. Buy Now"
+                          className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="space-y-2">
+                      <input
+                        type="text"
+                        value={expectedButtonLink}
+                        onChange={(e) => setExpectedButtonLink(e.target.value)}
+                        placeholder="Expected button link (blank = auto-match)"
+                        className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
+                      />
+                      <input
+                        type="text"
+                        value={buttonSelector}
+                        onChange={(e) => setButtonSelector(e.target.value)}
+                        placeholder="Custom button CSS selector (optional)"
+                        className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
+                      />
+                      <input
+                        type="text"
+                        value={timerSelector}
+                        onChange={(e) => setTimerSelector(e.target.value)}
+                        placeholder="Custom timer CSS selector (optional)"
+                        className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
+                      />
+                      <input
+                        type="text"
+                        value={paymentSelector}
+                        onChange={(e) => setPaymentSelector(e.target.value)}
+                        placeholder="Custom payment CSS selector (optional)"
+                        className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
+                      />
+                    </div>
+
+                    {/* Save Named File / Download */}
+                    <div className="space-y-2 border-t border-slate-200 pt-2.5 dark:border-slate-700">
+                      <p className="text-[11px] font-bold text-slate-700 dark:text-slate-300">
+                        Export / Named Cloud Backup
+                      </p>
+                      <div className="flex gap-2">
+                        <input
+                          type="text"
+                          value={saveFileName}
+                          onChange={(e) => setSaveFileName(e.target.value)}
+                          placeholder="Collection name (e.g. Main Funnel)"
+                          className="flex-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
+                        />
+                        <button
+                          type="button"
+                          disabled={savingList}
+                          onClick={handleSaveAsFileCollection}
+                          className="rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-indigo-700 disabled:opacity-50 cursor-pointer"
+                        >
+                          {savingList ? "..." : "Save"}
+                        </button>
+                      </div>
+                      <div className="flex gap-2">
+                        <button
+                          type="button"
+                          onClick={() => handleDownloadTargetsFile("txt")}
+                          className="rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-700 cursor-pointer"
+                        >
+                          Download .TXT
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleDownloadTargetsFile("json")}
+                          className="rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-700 cursor-pointer"
+                        >
+                          Download .JSON
+                        </button>
+                      </div>
+                    </div>
                   </div>
                 )}
               </div>
+            </form>
 
+            {/* Right: Active Automation Links First, Saved Backups Cleanly Below */}
+            <div className="space-y-4 lg:col-span-7">
               {/* Active Targets List */}
               <div className="rounded-3xl border border-slate-200 bg-white p-6 shadow-xs dark:border-slate-800 dark:bg-slate-900">
                 <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
                   <div>
                     <h2 className="text-lg font-bold text-slate-900 dark:text-white">
-                      Active Automation Links ({targets.length})
+                      Your Automation Links ({targets.length})
                     </h2>
                     <p className="text-xs text-slate-500 dark:text-slate-400">
-                      Permanently saved for 2x daily cloud automation. Edit
-                      rules, test individual pages, pause, or delete.
+                      Crawled automatically twice daily &amp; on &quot;Run Crawl
+                      Now&quot;.
                     </p>
                   </div>
                   <input
                     type="search"
                     value={targetSearch}
                     onChange={(e) => setTargetSearch(e.target.value)}
-                    placeholder="Search targets..."
-                    className="rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs focus:border-slate-900 focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 sm:w-56"
+                    placeholder="Search links..."
+                    className="rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs focus:border-slate-900 focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 sm:w-52"
                   />
                 </div>
 
@@ -1840,16 +1796,16 @@ export function CrawlerDashboard({
                   </form>
                 )}
 
-                <div className="mt-4 max-h-[460px] divide-y divide-slate-100 overflow-y-auto pr-1 dark:divide-slate-800">
+                <div className="mt-4 max-h-[500px] divide-y divide-slate-100 overflow-y-auto pr-1 dark:divide-slate-800">
                   {filteredTargets.length === 0 ? (
-                    <p className="py-8 text-center text-xs text-slate-500 dark:text-slate-400">
-                      No monitored targets yet. Add links on the left to begin!
+                    <p className="py-10 text-center text-xs text-slate-500 dark:text-slate-400">
+                      No links yet. Paste your URLs on the left and click Save!
                     </p>
                   ) : (
                     filteredTargets.map((t) => (
                       <div
                         key={t.id}
-                        className="flex flex-col gap-3 py-3.5 sm:flex-row sm:items-center sm:justify-between"
+                        className="flex flex-col gap-2.5 py-3 sm:flex-row sm:items-center sm:justify-between"
                       >
                         <div className="min-w-0">
                           <div className="flex items-center gap-2">
@@ -1863,35 +1819,15 @@ export function CrawlerDashboard({
                             <p className="truncate text-sm font-semibold text-slate-900 dark:text-white">
                               {t.name}
                             </p>
+                            {t.enabled === 0 && (
+                              <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium text-slate-500 dark:bg-slate-800 dark:text-slate-400">
+                                Paused
+                              </span>
+                            )}
                           </div>
-                          <p className="truncate text-xs text-slate-500 dark:text-slate-400">
+                          <p className="truncate pl-4 text-xs text-slate-500 dark:text-slate-400">
                             {t.url}
                           </p>
-                          <div className="mt-1.5 flex flex-wrap gap-1.5 text-[11px] text-slate-600 dark:text-slate-300">
-                            <span className="rounded bg-slate-100 px-2 py-0.5 dark:bg-slate-800">
-                              Expect: {t.expected_statuses}
-                            </span>
-                            {t.check_same_button_link === 1 && (
-                              <span className="rounded bg-indigo-50 px-2 py-0.5 text-indigo-700 dark:bg-indigo-950/70 dark:text-indigo-300">
-                                Same Button Link
-                              </span>
-                            )}
-                            {t.check_timers === 1 && (
-                              <span className="rounded bg-slate-100 px-2 py-0.5 dark:bg-slate-800">
-                                Timer
-                              </span>
-                            )}
-                            {t.check_payment_links === 1 && (
-                              <span className="rounded bg-slate-100 px-2 py-0.5 dark:bg-slate-800">
-                                Payments
-                              </span>
-                            )}
-                            {t.required_text && (
-                              <span className="rounded bg-emerald-50 px-2 py-0.5 text-emerald-700 dark:bg-emerald-950/70 dark:text-emerald-300">
-                                Keyword: {t.required_text}
-                              </span>
-                            )}
-                          </div>
                         </div>
 
                         <div className="flex shrink-0 flex-wrap items-center gap-1.5">
@@ -1929,6 +1865,87 @@ export function CrawlerDashboard({
                     ))
                   )}
                 </div>
+              </div>
+
+              {/* Collapsible Saved Link Files */}
+              <div className="rounded-3xl border border-slate-200 bg-white px-6 py-4 shadow-xs dark:border-slate-800 dark:bg-slate-900">
+                <button
+                  type="button"
+                  onClick={() => setShowSavedFiles(!showSavedFiles)}
+                  className="flex w-full items-center justify-between text-left cursor-pointer"
+                >
+                  <div>
+                    <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+                      Saved Link Backups ({savedLists.length})
+                    </h3>
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                      Auto-saved archive &amp; custom link files you can reload
+                      anytime.
+                    </p>
+                  </div>
+                  <span className="text-xs font-semibold text-slate-500 dark:text-slate-400">
+                    {showSavedFiles ? "▲ Hide" : "▼ View"}
+                  </span>
+                </button>
+
+                {showSavedFiles && (
+                  <div className="mt-4 border-t border-slate-100 pt-3 dark:border-slate-800">
+                    {savedLists.length === 0 ? (
+                      <p className="rounded-xl border border-dashed border-slate-200 p-4 text-center text-xs text-slate-500 dark:border-slate-700 dark:text-slate-400">
+                        Add links on the left and your permanent backup file
+                        appears here automatically.
+                      </p>
+                    ) : (
+                      <div className="divide-y divide-slate-100 dark:divide-slate-800">
+                        {savedLists.map((list) => (
+                          <div
+                            key={list.id}
+                            className="flex flex-wrap items-center justify-between gap-3 py-2.5"
+                          >
+                            <div>
+                              <p className="text-xs font-semibold text-slate-900 dark:text-white">
+                                {list.name}
+                              </p>
+                              <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                                {list.links_json.length} link(s) • Saved{" "}
+                                {new Date(list.created_at).toLocaleDateString()}
+                              </p>
+                            </div>
+                            <div className="flex items-center gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => handleLoadSavedList(list)}
+                                className="rounded-lg bg-slate-900 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-slate-800 dark:bg-indigo-600 dark:hover:bg-indigo-700 cursor-pointer"
+                              >
+                                Restore
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  downloadFile(
+                                    `${list.name.toLowerCase().replace(/\s+/g, "-")}.json`,
+                                    JSON.stringify(list.links_json, null, 2),
+                                    "application/json"
+                                  )
+                                }
+                                className="rounded-lg border border-slate-200 px-2.5 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800 cursor-pointer"
+                              >
+                                Download
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleDeleteSavedList(list.id)}
+                                className="rounded-lg border border-rose-200 px-2.5 py-1 text-[11px] font-medium text-rose-700 hover:bg-rose-50 dark:border-rose-900/60 dark:text-rose-400 dark:hover:bg-rose-950/40 cursor-pointer"
+                              >
+                                Delete
+                              </button>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                )}
               </div>
             </div>
           </div>
