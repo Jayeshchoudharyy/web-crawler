@@ -3,19 +3,24 @@ import { getAlertEmail } from "@/lib/db";
 import { describeHttpStatus } from "@/lib/http-codes";
 import type { CrawlResultRecord } from "@/types/crawler";
 
-export function isEmailConfigured(): boolean {
-  const hasResend = Boolean(process.env.RESEND_API_KEY?.trim());
-  const hasSmtp = Boolean(
+export function isSmtpConfigured(): boolean {
+  return Boolean(
     process.env.SMTP_USER?.trim() && process.env.SMTP_PASS?.trim()
   );
-  return hasResend || hasSmtp;
+}
+
+export function isResendConfigured(): boolean {
+  return Boolean(process.env.RESEND_API_KEY?.trim());
+}
+
+export function isEmailConfigured(): boolean {
+  return isSmtpConfigured() || isResendConfigured();
 }
 
 export function getEmailProviderName(): "resend" | "smtp" | "none" {
-  if (process.env.RESEND_API_KEY?.trim()) return "resend";
-  if (process.env.SMTP_USER?.trim() && process.env.SMTP_PASS?.trim()) {
-    return "smtp";
-  }
+  // Prefer SMTP when configured (supports Gmail App Passwords & arbitrary recipients)
+  if (isSmtpConfigured()) return "smtp";
+  if (isResendConfigured()) return "resend";
   return "none";
 }
 
@@ -195,6 +200,71 @@ export function buildCrawlEmailReport(params: {
   };
 }
 
+async function sendViaResend(params: {
+  to: string;
+  subject: string;
+  html: string;
+  text: string;
+}): Promise<void> {
+  const from =
+    process.env.ALERT_EMAIL_FROM?.trim() ||
+    "WebQA Crawler <onboarding@resend.dev>";
+
+  const res = await fetch("https://api.resend.com/emails", {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${process.env.RESEND_API_KEY!.trim()}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({
+      from,
+      to: params.to.split(",").map((s) => s.trim()),
+      subject: params.subject,
+      html: params.html,
+      text: params.text,
+    }),
+  });
+
+  if (!res.ok) {
+    const errText = await res.text();
+    throw new Error(`Resend API error (${res.status}): ${errText}`);
+  }
+}
+
+async function sendViaSmtp(params: {
+  to: string;
+  subject: string;
+  html: string;
+  text: string;
+}): Promise<void> {
+  const smtpHost = process.env.SMTP_HOST?.trim() || "smtp.gmail.com";
+  const smtpPort = Number(process.env.SMTP_PORT || "465");
+  const smtpUser = process.env.SMTP_USER!.trim();
+  const smtpPass = process.env.SMTP_PASS!.trim();
+  const from = process.env.ALERT_EMAIL_FROM?.trim() || smtpUser;
+
+  const transporter = nodemailer.createTransport({
+    host: smtpHost,
+    port: smtpPort,
+    secure: smtpPort === 465,
+    connectionTimeout: 10000,
+    greetingTimeout: 10000,
+    socketTimeout: 15000,
+    auth: {
+      user: smtpUser,
+      pass: smtpPass,
+    },
+  });
+
+  await transporter.sendMail({
+    from,
+    to: params.to,
+    subject: params.subject,
+    text: params.text,
+    html: params.html,
+  });
+}
+
 export async function sendEmailReport(params: {
   runId: number;
   triggerSource: string;
@@ -214,70 +284,48 @@ export async function sendEmailReport(params: {
     };
   }
 
-  const provider = getEmailProviderName();
-  if (provider === "none") {
+  const primaryProvider = getEmailProviderName();
+  if (primaryProvider === "none") {
     return {
       sent: false,
-      provider,
+      provider: primaryProvider,
       to,
-      reason: "Configure SMTP_USER + SMTP_PASS (Gmail) or RESEND_API_KEY in .env.local",
+      reason:
+        "Configure SMTP_USER + SMTP_PASS (Gmail App Password) or RESEND_API_KEY",
     };
   }
 
   const { subject, html, text } = buildCrawlEmailReport(params);
 
-  if (provider === "resend") {
-    const from =
-      process.env.ALERT_EMAIL_FROM?.trim() ||
-      "WebQA Crawler <onboarding@resend.dev>";
-
-    const res = await fetch("https://api.resend.com/emails", {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${process.env.RESEND_API_KEY!.trim()}`,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({
-        from,
-        to: to.split(",").map((s) => s.trim()),
-        subject,
-        html,
-        text,
-      }),
-    });
-
-    if (!res.ok) {
-      const errText = await res.text();
-      throw new Error(`Resend API error (${res.status}): ${errText}`);
+  if (primaryProvider === "smtp") {
+    try {
+      await sendViaSmtp({ to, subject, html, text });
+      return { sent: true, provider: "smtp", to };
+    } catch (smtpErr) {
+      if (isResendConfigured()) {
+        console.warn(
+          "[WebQA] SMTP send failed, falling back to Resend:",
+          smtpErr instanceof Error ? smtpErr.message : smtpErr
+        );
+        await sendViaResend({ to, subject, html, text });
+        return { sent: true, provider: "resend", to };
+      }
+      throw smtpErr;
     }
-
-    return { sent: true, provider: "resend", to };
   }
 
-  // SMTP (supports Gmail App Passwords out of the box)
-  const smtpHost = process.env.SMTP_HOST?.trim() || "smtp.gmail.com";
-  const smtpPort = Number(process.env.SMTP_PORT || "465");
-  const smtpUser = process.env.SMTP_USER!.trim();
-  const smtpPass = process.env.SMTP_PASS!.trim();
-  const from = process.env.ALERT_EMAIL_FROM?.trim() || smtpUser;
-
-  const transporter = nodemailer.createTransport({
-    host: smtpHost,
-    port: smtpPort,
-    secure: smtpPort === 465,
-    auth: {
-      user: smtpUser,
-      pass: smtpPass,
-    },
-  });
-
-  await transporter.sendMail({
-    from,
-    to,
-    subject,
-    text,
-    html,
-  });
-
-  return { sent: true, provider: "smtp", to };
+  try {
+    await sendViaResend({ to, subject, html, text });
+    return { sent: true, provider: "resend", to };
+  } catch (resendErr) {
+    if (isSmtpConfigured()) {
+      console.warn(
+        "[WebQA] Resend failed, falling back to SMTP:",
+        resendErr instanceof Error ? resendErr.message : resendErr
+      );
+      await sendViaSmtp({ to, subject, html, text });
+      return { sent: true, provider: "smtp", to };
+    }
+    throw resendErr;
+  }
 }

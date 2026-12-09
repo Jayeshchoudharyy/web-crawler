@@ -2,6 +2,7 @@ import { chromium, type Browser, type BrowserContext, type Page } from "playwrig
 import {
   createCrawlRun,
   finishCrawlRun,
+  getDbMode,
   getTargetById,
   listTargets,
   saveCrawlResultsBulk,
@@ -466,8 +467,8 @@ async function auditTimer(
     };
   }
 
-  // Wait 1.5 seconds (sufficient for 1-second interval timers to tick)
-  await page.waitForTimeout(1500);
+  // Wait 1.1 seconds (sufficient for 1-second interval timers to tick)
+  await page.waitForTimeout(1100);
   const second = await readTimer();
   const afterText = second?.text ?? first.text;
 
@@ -496,7 +497,7 @@ async function auditTimer(
     selectorUsed: first.selectorUsed,
     initialText: first.text,
     afterText,
-    message: `Timer appears frozen at "${first.text}" after 1.5s`,
+    message: `Timer appears frozen at "${first.text}" after 1.1s`,
   };
 }
 
@@ -703,7 +704,7 @@ async function crawlSingleTarget(
     try {
       const response = await page.goto(target.url, {
         waitUntil: "domcontentloaded",
-        timeout: 15000,
+        timeout: 12000,
       });
 
       // Brief hydration wait only when inspecting DOM elements
@@ -712,7 +713,7 @@ async function crawlSingleTarget(
         target.check_timers === 1 ||
         target.check_payment_links === 1
       ) {
-        await page.waitForTimeout(300);
+        await page.waitForTimeout(150);
       }
 
       const statusCode = response ? response.status() : null;
@@ -979,12 +980,21 @@ export async function runFullCrawl(
   telegramSent: boolean;
   emailSent: boolean;
 }> {
+  const dbMode = getDbMode();
   let targets: CrawlTarget[];
   if (targetId) {
     const single = await getTargetById(targetId);
     targets = single ? [single] : [];
   } else {
     targets = await listTargets(true);
+  }
+  console.log(
+    `[WebQA] DB mode: ${dbMode} | Enabled targets to crawl: ${targets.length}`
+  );
+  if (dbMode === "local_json" && process.env.GITHUB_ACTIONS === "true") {
+    console.warn(
+      "[WebQA] WARNING: GitHub Actions is running in local_json mode because TURSO_DATABASE_URL / TURSO_AUTH_TOKEN secrets are not set in GitHub Repository Secrets!"
+    );
   }
   const runId = await createCrawlRun(triggerSource, targets.length);
 
@@ -1002,7 +1012,7 @@ export async function runFullCrawl(
     });
 
     const urlCache = new Map<string, Promise<ReachabilityResult>>();
-    const concurrency = Math.min(4, Math.max(1, targets.length));
+    const concurrency = Math.min(6, Math.max(1, targets.length));
     let nextIndex = 0;
 
     const worker = async () => {
@@ -1067,11 +1077,15 @@ export async function runFullCrawl(
       results: savedResults,
     });
     emailSent = mail.sent;
-    if (!mail.sent && mail.reason) {
-      console.log(`Email skipped: ${mail.reason}`);
+    if (mail.sent) {
+      console.log(
+        `[WebQA] Email report sent via ${mail.provider.toUpperCase()} to ${mail.to}`
+      );
+    } else if (mail.reason) {
+      console.warn(`[WebQA] Email skipped (${mail.provider}): ${mail.reason}`);
     }
   } catch (err) {
-    console.error("Email notification error:", err);
+    console.error("[WebQA] Email notification failed:", err);
   }
 
   return {

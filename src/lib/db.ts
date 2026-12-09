@@ -349,11 +349,23 @@ function readLocalStore(): LocalStore {
   }
 
   const parsed = JSON.parse(fs.readFileSync(dbPath, "utf8")) as LocalStore;
+  const cleanedTargets = (parsed.targets || [])
+    .map(normalizeTarget)
+    .filter(
+      (t) =>
+        !t.url.includes("/test-lab/") && !t.url.includes("/api/test-lab/")
+    );
+  const dedupedMap = new Map<string, CrawlTarget>();
+  for (const t of cleanedTargets) {
+    dedupedMap.set(normalizeUrlKey(t.url), t);
+  }
+  const dedupedTargets = Array.from(dedupedMap.values());
+
   return {
     ...parsed,
     nextListId: parsed.nextListId ?? 1,
     savedLists: parsed.savedLists ?? [],
-    targets: (parsed.targets || []).map(normalizeTarget),
+    targets: dedupedTargets,
     results: (parsed.results || []).map((r) => ({
       ...r,
       page_loaded: r.page_loaded ?? Boolean(r.expected_ok),
@@ -459,6 +471,12 @@ export async function ensureSchema(): Promise<void> {
         `,
       },
       {
+        sql: `DELETE FROM targets WHERE url LIKE '%/test-lab/%' OR url LIKE '%/api/test-lab/%'`,
+      },
+      {
+        sql: `DELETE FROM targets WHERE id NOT IN (SELECT MAX(id) FROM targets GROUP BY LOWER(RTRIM(url, '/')))`,
+      },
+      {
         sql: `SELECT COUNT(*) AS cnt FROM targets`,
       },
     ]);
@@ -475,7 +493,7 @@ export async function ensureSchema(): Promise<void> {
       }
     }
 
-    const count = Number(results[5]?.rows[0]?.cnt ?? 0);
+    const count = Number(results[7]?.rows[0]?.cnt ?? 0);
     if (count === 0) {
       const starters = getStarterTargets();
       await tursoPipeline(
