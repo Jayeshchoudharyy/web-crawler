@@ -34,7 +34,18 @@ interface HranaResult {
   last_insert_rowid: string | null;
 }
 
+interface SqlStatement {
+  sql: string;
+  args?: SqlArg[];
+}
+
+interface QueryResult {
+  rows: Array<Record<string, string | number | null>>;
+  lastInsertRowid: number;
+}
+
 let tursoSchemaReady = false;
+let tursoSchemaPromise: Promise<void> | null = null;
 
 export function getDbMode(): "turso" | "local_json" {
   const url = process.env.TURSO_DATABASE_URL?.trim();
@@ -69,75 +80,104 @@ function decodeHranaValue(val: HranaValue | undefined): string | number | null {
   return val.value !== undefined ? String(val.value) : null;
 }
 
+/**
+ * Executes one or more SQL statements in a single HTTP `/v2/pipeline` call,
+ * with automatic exponential backoff + jitter on Turso 429 load-shed responses.
+ */
+async function tursoPipeline(
+  statements: SqlStatement[]
+): Promise<QueryResult[]> {
+  const endpoint = getTursoEndpoint();
+  const token = process.env.TURSO_AUTH_TOKEN?.trim();
+  const maxAttempts = 5;
+
+  const payload = JSON.stringify({
+    baton: null,
+    requests: [
+      ...statements.map((s) => ({
+        type: "execute",
+        stmt: {
+          sql: s.sql,
+          args: (s.args || []).map(encodeHranaArg),
+        },
+      })),
+      { type: "close" },
+    ],
+  });
+
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    const res = await fetch(endpoint, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      },
+      body: payload,
+      cache: "no-store",
+    });
+
+    if (res.status === 429 || res.status === 503) {
+      if (attempt < maxAttempts) {
+        const baseWait = 350 * Math.pow(2, attempt - 1);
+        const jitter = Math.floor(Math.random() * 250);
+        await new Promise((r) => setTimeout(r, baseWait + jitter));
+        continue;
+      }
+    }
+
+    if (!res.ok) {
+      const errText = await res.text();
+      throw new Error(`Turso HTTP error (${res.status}): ${errText}`);
+    }
+
+    const data = (await res.json()) as {
+      results: Array<{
+        type: "ok" | "error";
+        error?: { message: string };
+        response?: { type: string; result?: HranaResult };
+      }>;
+    };
+
+    const parsed: QueryResult[] = [];
+    for (let i = 0; i < statements.length; i++) {
+      const item = data.results[i];
+      if (!item || item.type === "error") {
+        throw new Error(
+          item?.error?.message || `Turso SQL execution failed at statement ${i}`
+        );
+      }
+      const result = item.response?.result;
+      if (!result) {
+        parsed.push({ rows: [], lastInsertRowid: 0 });
+        continue;
+      }
+      const rows = result.rows.map((row) => {
+        const obj: Record<string, string | number | null> = {};
+        result.cols.forEach((col, cIdx) => {
+          obj[col.name] = decodeHranaValue(row[cIdx]);
+        });
+        return obj;
+      });
+      parsed.push({
+        rows,
+        lastInsertRowid: result.last_insert_rowid
+          ? Number(result.last_insert_rowid)
+          : 0,
+      });
+    }
+
+    return parsed;
+  }
+
+  throw new Error("Turso pipeline exhausted retries");
+}
+
 async function tursoExecute(
   sql: string,
   args: SqlArg[] = []
-): Promise<{
-  rows: Array<Record<string, string | number | null>>;
-  lastInsertRowid: number;
-}> {
-  const endpoint = getTursoEndpoint();
-  const token = process.env.TURSO_AUTH_TOKEN?.trim();
-
-  const res = await fetch(endpoint, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      ...(token ? { Authorization: `Bearer ${token}` } : {}),
-    },
-    body: JSON.stringify({
-      baton: null,
-      requests: [
-        {
-          type: "execute",
-          stmt: {
-            sql,
-            args: args.map(encodeHranaArg),
-          },
-        },
-        { type: "close" },
-      ],
-    }),
-    cache: "no-store",
-  });
-
-  if (!res.ok) {
-    const errText = await res.text();
-    throw new Error(`Turso HTTP error (${res.status}): ${errText}`);
-  }
-
-  const data = (await res.json()) as {
-    results: Array<{
-      type: "ok" | "error";
-      error?: { message: string };
-      response?: { type: string; result?: HranaResult };
-    }>;
-  };
-
-  const first = data.results[0];
-  if (!first || first.type === "error") {
-    throw new Error(first?.error?.message || "Turso SQL execution failed");
-  }
-
-  const result = first.response?.result;
-  if (!result) {
-    return { rows: [], lastInsertRowid: 0 };
-  }
-
-  const rows = result.rows.map((row) => {
-    const obj: Record<string, string | number | null> = {};
-    result.cols.forEach((col, i) => {
-      obj[col.name] = decodeHranaValue(row[i]);
-    });
-    return obj;
-  });
-
-  return {
-    rows,
-    lastInsertRowid: result.last_insert_rowid
-      ? Number(result.last_insert_rowid)
-      : 0,
-  };
+): Promise<QueryResult> {
+  const [first] = await tursoPipeline([{ sql, args }]);
+  return first ?? { rows: [], lastInsertRowid: 0 };
 }
 
 function getLocalDbPath(): string {
@@ -205,7 +245,8 @@ function normalizeTarget(raw: Partial<CrawlTarget>): CrawlTarget {
     name: String(raw.name || ""),
     url: String(raw.url || ""),
     expected_statuses: String(raw.expected_statuses || "200,201"),
-    check_buttons: raw.check_buttons !== undefined ? Number(raw.check_buttons) : 1,
+    check_buttons:
+      raw.check_buttons !== undefined ? Number(raw.check_buttons) : 1,
     check_same_button_link:
       raw.check_same_button_link !== undefined
         ? Number(raw.check_same_button_link)
@@ -220,7 +261,9 @@ function normalizeTarget(raw: Partial<CrawlTarget>): CrawlTarget {
       raw.check_payment_links !== undefined
         ? Number(raw.check_payment_links)
         : 1,
-    payment_selector: raw.payment_selector ? String(raw.payment_selector) : null,
+    payment_selector: raw.payment_selector
+      ? String(raw.payment_selector)
+      : null,
     enabled: raw.enabled !== undefined ? Number(raw.enabled) : 1,
     created_at: String(raw.created_at || new Date().toISOString()),
   };
@@ -240,6 +283,57 @@ function normalizeButtonAudit(raw?: Partial<ButtonAudit>): ButtonAudit {
       : [],
     buttonsFound: Array.isArray(raw?.buttonsFound) ? raw.buttonsFound : [],
     issues: Array.isArray(raw?.issues) ? raw.issues : [],
+  };
+}
+
+function mapRunRow(r: Record<string, string | number | null>): CrawlRunRecord {
+  return {
+    id: Number(r.id),
+    trigger_source: String(r.trigger_source),
+    status: String(r.status) as CrawlRunRecord["status"],
+    total_targets: Number(r.total_targets),
+    passed_count: Number(r.passed_count),
+    failed_count: Number(r.failed_count),
+    started_at: String(r.started_at),
+    finished_at: r.finished_at ? String(r.finished_at) : null,
+  };
+}
+
+function mapResultRow(
+  r: Record<string, string | number | null>
+): CrawlResultRecord {
+  return {
+    id: Number(r.id),
+    run_id: Number(r.run_id),
+    target_id: Number(r.target_id),
+    target_name: String(r.target_name),
+    url: String(r.url),
+    page_loaded: r.page_loaded !== undefined ? Number(r.page_loaded) === 1 : true,
+    status_code: r.status_code !== null ? Number(r.status_code) : null,
+    expected_ok: Number(r.expected_ok) === 1,
+    overall_status: String(
+      r.overall_status
+    ) as CrawlResultRecord["overall_status"],
+    response_time_ms: Number(r.response_time_ms),
+    final_url: r.final_url ? String(r.final_url) : null,
+    console_errors: safeJsonParse<string[]>(r.console_errors_json, []),
+    failed_requests: safeJsonParse<Array<{ url: string; status: number }>>(
+      r.failed_requests_json,
+      []
+    ),
+    buttons: normalizeButtonAudit(
+      safeJsonParse<Partial<ButtonAudit>>(r.buttons_json, {})
+    ),
+    timer: safeJsonParse<TimerAudit>(r.timer_json, {
+      status: "skipped",
+      selectorUsed: null,
+      initialText: null,
+      afterText: null,
+      message: "Skipped",
+    }),
+    payment_links: safeJsonParse<PaymentLinkCheck[]>(r.payment_links_json, []),
+    error_messages: safeJsonParse<string[]>(r.error_messages_json, []),
+    checked_at: String(r.checked_at),
   };
 }
 
@@ -297,6 +391,10 @@ function writeLocalStore(store: LocalStore): void {
   fs.writeFileSync(dbPath, JSON.stringify(store, null, 2), "utf8");
 }
 
+/**
+ * Ensures tables exist in ONE batched pipeline call with a singleton in-flight lock
+ * so parallel callers never spam Turso with duplicate DDL queries.
+ */
 export async function ensureSchema(): Promise<void> {
   if (getDbMode() === "local_json") {
     readLocalStore();
@@ -304,94 +402,173 @@ export async function ensureSchema(): Promise<void> {
   }
 
   if (tursoSchemaReady) return;
+  if (tursoSchemaPromise) return tursoSchemaPromise;
 
-  await tursoExecute(`
-    CREATE TABLE IF NOT EXISTS settings (
-      key TEXT PRIMARY KEY,
-      value TEXT NOT NULL
-    )
-  `);
+  tursoSchemaPromise = (async () => {
+    const results = await tursoPipeline([
+      {
+        sql: `
+          CREATE TABLE IF NOT EXISTS settings (
+            key TEXT PRIMARY KEY,
+            value TEXT NOT NULL
+          )
+        `,
+      },
+      {
+        sql: `
+          CREATE TABLE IF NOT EXISTS targets (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            name TEXT NOT NULL,
+            url TEXT NOT NULL,
+            expected_statuses TEXT NOT NULL DEFAULT '200,201',
+            check_buttons INTEGER NOT NULL DEFAULT 1,
+            check_same_button_link INTEGER NOT NULL DEFAULT 1,
+            expected_button_link TEXT,
+            button_selector TEXT,
+            check_timers INTEGER NOT NULL DEFAULT 1,
+            timer_selector TEXT,
+            check_payment_links INTEGER NOT NULL DEFAULT 1,
+            payment_selector TEXT,
+            enabled INTEGER NOT NULL DEFAULT 1,
+            created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+          )
+        `,
+      },
+      {
+        sql: `
+          CREATE TABLE IF NOT EXISTS crawl_runs (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            trigger_source TEXT NOT NULL,
+            status TEXT NOT NULL,
+            total_targets INTEGER NOT NULL DEFAULT 0,
+            passed_count INTEGER NOT NULL DEFAULT 0,
+            failed_count INTEGER NOT NULL DEFAULT 0,
+            started_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            finished_at TEXT
+          )
+        `,
+      },
+      {
+        sql: `
+          CREATE TABLE IF NOT EXISTS crawl_results (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            run_id INTEGER NOT NULL,
+            target_id INTEGER NOT NULL,
+            target_name TEXT NOT NULL,
+            url TEXT NOT NULL,
+            page_loaded INTEGER NOT NULL DEFAULT 1,
+            status_code INTEGER,
+            expected_ok INTEGER NOT NULL DEFAULT 0,
+            overall_status TEXT NOT NULL,
+            response_time_ms INTEGER NOT NULL DEFAULT 0,
+            final_url TEXT,
+            console_errors_json TEXT NOT NULL DEFAULT '[]',
+            failed_requests_json TEXT NOT NULL DEFAULT '[]',
+            buttons_json TEXT NOT NULL DEFAULT '{}',
+            timer_json TEXT NOT NULL DEFAULT '{}',
+            payment_links_json TEXT NOT NULL DEFAULT '[]',
+            error_messages_json TEXT NOT NULL DEFAULT '[]',
+            checked_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+          )
+        `,
+      },
+      {
+        sql: `SELECT COUNT(*) AS cnt FROM targets`,
+      },
+    ]);
 
-  await tursoExecute(`
-    CREATE TABLE IF NOT EXISTS targets (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
-      name TEXT NOT NULL,
-      url TEXT NOT NULL,
-      expected_statuses TEXT NOT NULL DEFAULT '200,201',
-      check_buttons INTEGER NOT NULL DEFAULT 1,
-      check_same_button_link INTEGER NOT NULL DEFAULT 1,
-      expected_button_link TEXT,
-      button_selector TEXT,
-      check_timers INTEGER NOT NULL DEFAULT 1,
-      timer_selector TEXT,
-      check_payment_links INTEGER NOT NULL DEFAULT 1,
-      payment_selector TEXT,
-      enabled INTEGER NOT NULL DEFAULT 1,
-      created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
-    )
-  `);
+    const count = Number(results[4]?.rows[0]?.cnt ?? 0);
+    if (count === 0) {
+      const starters = getStarterTargets();
+      await tursoPipeline(
+        starters.map((input) => ({
+          sql: `
+            INSERT INTO targets (
+              name, url, expected_statuses,
+              check_buttons, check_same_button_link, expected_button_link, button_selector,
+              check_timers, timer_selector,
+              check_payment_links, payment_selector
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          `,
+          args: [
+            input.name.trim(),
+            input.url.trim(),
+            (input.expected_statuses || "200,201").trim(),
+            input.check_buttons === false ? 0 : 1,
+            input.check_same_button_link === false ? 0 : 1,
+            input.expected_button_link?.trim() || null,
+            input.button_selector?.trim() || null,
+            input.check_timers === false ? 0 : 1,
+            input.timer_selector?.trim() || null,
+            input.check_payment_links === false ? 0 : 1,
+            input.payment_selector?.trim() || null,
+          ],
+        }))
+      );
+    }
 
-  // Safe migrations if Turso table was created earlier without newer columns
-  const alterStatements = [
-    `ALTER TABLE targets ADD COLUMN check_same_button_link INTEGER NOT NULL DEFAULT 1`,
-    `ALTER TABLE targets ADD COLUMN expected_button_link TEXT`,
-    `ALTER TABLE targets ADD COLUMN button_selector TEXT`,
-    `ALTER TABLE crawl_results ADD COLUMN page_loaded INTEGER NOT NULL DEFAULT 1`,
-  ];
-  for (const stmt of alterStatements) {
-    try {
-      await tursoExecute(stmt);
-    } catch {
-      // Column already exists or table not created yet
+    tursoSchemaReady = true;
+  })();
+
+  try {
+    await tursoSchemaPromise;
+  } finally {
+    if (!tursoSchemaReady) {
+      tursoSchemaPromise = null;
     }
   }
+}
 
-  await tursoExecute(`
-    CREATE TABLE IF NOT EXISTS crawl_runs (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
-      trigger_source TEXT NOT NULL,
-      status TEXT NOT NULL,
-      total_targets INTEGER NOT NULL DEFAULT 0,
-      passed_count INTEGER NOT NULL DEFAULT 0,
-      failed_count INTEGER NOT NULL DEFAULT 0,
-      started_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-      finished_at TEXT
-    )
-  `);
+/**
+ * Loads all dashboard data in a SINGLE Turso pipeline HTTP request
+ * to prevent 429 load-shedding on cold serverless invocations.
+ */
+export async function getDashboardSnapshot(): Promise<{
+  targets: CrawlTarget[];
+  runs: CrawlRunRecord[];
+  activeRun: CrawlRunRecord | null;
+  results: CrawlResultRecord[];
+  alertEmail: string;
+}> {
+  await ensureSchema();
 
-  await tursoExecute(`
-    CREATE TABLE IF NOT EXISTS crawl_results (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
-      run_id INTEGER NOT NULL,
-      target_id INTEGER NOT NULL,
-      target_name TEXT NOT NULL,
-      url TEXT NOT NULL,
-      page_loaded INTEGER NOT NULL DEFAULT 1,
-      status_code INTEGER,
-      expected_ok INTEGER NOT NULL DEFAULT 0,
-      overall_status TEXT NOT NULL,
-      response_time_ms INTEGER NOT NULL DEFAULT 0,
-      final_url TEXT,
-      console_errors_json TEXT NOT NULL DEFAULT '[]',
-      failed_requests_json TEXT NOT NULL DEFAULT '[]',
-      buttons_json TEXT NOT NULL DEFAULT '{}',
-      timer_json TEXT NOT NULL DEFAULT '{}',
-      payment_links_json TEXT NOT NULL DEFAULT '[]',
-      error_messages_json TEXT NOT NULL DEFAULT '[]',
-      checked_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
-    )
-  `);
-
-  const existing = await tursoExecute(`SELECT COUNT(*) AS cnt FROM targets`);
-  const count = Number(existing.rows[0]?.cnt ?? 0);
-
-  if (count === 0) {
-    for (const target of getStarterTargets()) {
-      await createTarget(target);
-    }
+  if (getDbMode() === "local_json") {
+    const store = readLocalStore();
+    const targets = [...store.targets].sort((a, b) => b.id - a.id);
+    const runs = [...store.runs].sort((a, b) => b.id - a.id).slice(0, 15);
+    const activeRun = runs[0] ?? null;
+    const results = activeRun
+      ? store.results.filter((res) => res.run_id === activeRun.id)
+      : [];
+    const alertEmail =
+      store.alertEmail || process.env.ALERT_EMAIL_TO?.trim() || "";
+    return { targets, runs, activeRun, results, alertEmail };
   }
 
-  tursoSchemaReady = true;
+  const [targetsRes, runsRes, emailRes] = await tursoPipeline([
+    { sql: `SELECT * FROM targets ORDER BY id DESC` },
+    { sql: `SELECT * FROM crawl_runs ORDER BY id DESC LIMIT 15` },
+    { sql: `SELECT value FROM settings WHERE key = 'alert_email' LIMIT 1` },
+  ]);
+
+  const targets = targetsRes.rows.map((r) =>
+    normalizeTarget(r as unknown as Partial<CrawlTarget>)
+  );
+  const runs = runsRes.rows.map(mapRunRow);
+  const activeRun = runs[0] ?? null;
+  const dbEmail = emailRes.rows[0]?.value ? String(emailRes.rows[0].value) : "";
+  const alertEmail = dbEmail || process.env.ALERT_EMAIL_TO?.trim() || "";
+
+  let results: CrawlResultRecord[] = [];
+  if (activeRun) {
+    const resRows = await tursoExecute(
+      `SELECT * FROM crawl_results WHERE run_id = ? ORDER BY id ASC`,
+      [activeRun.id]
+    );
+    results = resRows.rows.map(mapResultRow);
+  }
+
+  return { targets, runs, activeRun, results, alertEmail };
 }
 
 export async function getAlertEmail(): Promise<string> {
@@ -437,7 +614,9 @@ export async function listTargets(onlyEnabled = false): Promise<CrawlTarget[]> {
     ? `SELECT * FROM targets WHERE enabled = 1 ORDER BY id ASC`
     : `SELECT * FROM targets ORDER BY id DESC`;
   const res = await tursoExecute(sql);
-  return res.rows.map((r) => normalizeTarget(r as unknown as Partial<CrawlTarget>));
+  return res.rows.map((r) =>
+    normalizeTarget(r as unknown as Partial<CrawlTarget>)
+  );
 }
 
 export async function createTarget(input: CreateTargetInput): Promise<number> {
@@ -496,12 +675,43 @@ export async function createTarget(input: CreateTargetInput): Promise<number> {
 export async function createTargetsBulk(
   inputs: CreateTargetInput[]
 ): Promise<number[]> {
-  const ids: number[] = [];
-  for (const item of inputs) {
-    const id = await createTarget(item);
-    ids.push(id);
+  if (inputs.length === 0) return [];
+  await ensureSchema();
+
+  if (getDbMode() === "local_json") {
+    const ids: number[] = [];
+    for (const item of inputs) {
+      ids.push(await createTarget(item));
+    }
+    return ids;
   }
-  return ids;
+
+  const results = await tursoPipeline(
+    inputs.map((input) => ({
+      sql: `
+        INSERT INTO targets (
+          name, url, expected_statuses,
+          check_buttons, check_same_button_link, expected_button_link, button_selector,
+          check_timers, timer_selector,
+          check_payment_links, payment_selector
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `,
+      args: [
+        input.name.trim(),
+        input.url.trim(),
+        (input.expected_statuses || "200,201").trim(),
+        input.check_buttons === false ? 0 : 1,
+        input.check_same_button_link === false ? 0 : 1,
+        input.expected_button_link?.trim() || null,
+        input.button_selector?.trim() || null,
+        input.check_timers === false ? 0 : 1,
+        input.timer_selector?.trim() || null,
+        input.check_payment_links === false ? 0 : 1,
+        input.payment_selector?.trim() || null,
+      ],
+    }))
+  );
+  return results.map((r) => r.lastInsertRowid);
 }
 
 export async function toggleTarget(id: number, enabled: boolean): Promise<void> {
@@ -653,16 +863,7 @@ export async function listRecentRuns(limit = 15): Promise<CrawlRunRecord[]> {
     `SELECT * FROM crawl_runs ORDER BY id DESC LIMIT ?`,
     [limit]
   );
-  return res.rows.map((r) => ({
-    id: Number(r.id),
-    trigger_source: String(r.trigger_source),
-    status: String(r.status) as CrawlRunRecord["status"],
-    total_targets: Number(r.total_targets),
-    passed_count: Number(r.passed_count),
-    failed_count: Number(r.failed_count),
-    started_at: String(r.started_at),
-    finished_at: r.finished_at ? String(r.finished_at) : null,
-  }));
+  return res.rows.map(mapRunRow);
 }
 
 export async function getRunWithResults(runId?: number): Promise<{
@@ -692,60 +893,13 @@ export async function getRunWithResults(runId?: number): Promise<{
     return { run: null, results: [] };
   }
 
-  const run: CrawlRunRecord = {
-    id: Number(row.id),
-    trigger_source: String(row.trigger_source),
-    status: String(row.status) as CrawlRunRecord["status"],
-    total_targets: Number(row.total_targets),
-    passed_count: Number(row.passed_count),
-    failed_count: Number(row.failed_count),
-    started_at: String(row.started_at),
-    finished_at: row.finished_at ? String(row.finished_at) : null,
-  };
-
+  const run = mapRunRow(row);
   const resRows = await tursoExecute(
     `SELECT * FROM crawl_results WHERE run_id = ? ORDER BY id ASC`,
     [run.id]
   );
 
-  const results: CrawlResultRecord[] = resRows.rows.map((r) => ({
-    id: Number(r.id),
-    run_id: Number(r.run_id),
-    target_id: Number(r.target_id),
-    target_name: String(r.target_name),
-    url: String(r.url),
-    page_loaded: r.page_loaded !== undefined ? Number(r.page_loaded) === 1 : true,
-    status_code: r.status_code !== null ? Number(r.status_code) : null,
-    expected_ok: Number(r.expected_ok) === 1,
-    overall_status: String(
-      r.overall_status
-    ) as CrawlResultRecord["overall_status"],
-    response_time_ms: Number(r.response_time_ms),
-    final_url: r.final_url ? String(r.final_url) : null,
-    console_errors: safeJsonParse<string[]>(r.console_errors_json, []),
-    failed_requests: safeJsonParse<Array<{ url: string; status: number }>>(
-      r.failed_requests_json,
-      []
-    ),
-    buttons: normalizeButtonAudit(
-      safeJsonParse<Partial<ButtonAudit>>(r.buttons_json, {})
-    ),
-    timer: safeJsonParse<TimerAudit>(r.timer_json, {
-      status: "skipped",
-      selectorUsed: null,
-      initialText: null,
-      afterText: null,
-      message: "Skipped",
-    }),
-    payment_links: safeJsonParse<PaymentLinkCheck[]>(
-      r.payment_links_json,
-      []
-    ),
-    error_messages: safeJsonParse<string[]>(r.error_messages_json, []),
-    checked_at: String(r.checked_at),
-  }));
-
-  return { run, results };
+  return { run, results: resRows.rows.map(mapResultRow) };
 }
 
 function safeJsonParse<T>(raw: unknown, fallback: T): T {

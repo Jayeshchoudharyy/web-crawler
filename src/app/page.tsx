@@ -1,12 +1,6 @@
 import { Suspense } from "react";
 import { CrawlerDashboard } from "@/components/CrawlerDashboard";
-import {
-  getAlertEmail,
-  getDbMode,
-  getRunWithResults,
-  listRecentRuns,
-  listTargets,
-} from "@/lib/db";
+import { getDashboardSnapshot, getDbMode } from "@/lib/db";
 import { getEmailProviderName } from "@/lib/email";
 import { isTelegramConfigured } from "@/lib/telegram";
 import type {
@@ -19,24 +13,18 @@ async function DashboardLoader() {
   const dbMode = getDbMode();
   let targets: CrawlTarget[] = [];
   let runs: CrawlRunRecord[] = [];
-  let latest: { run: CrawlRunRecord | null; results: CrawlResultRecord[] } = {
-    run: null,
-    results: [],
-  };
+  let activeRun: CrawlRunRecord | null = null;
+  let results: CrawlResultRecord[] = [];
   let alertEmail = "";
   let initialError: string | null = null;
 
   try {
-    const [t, r, l, email] = await Promise.all([
-      listTargets(false),
-      listRecentRuns(15),
-      getRunWithResults(),
-      getAlertEmail(),
-    ]);
-    targets = t;
-    runs = r;
-    latest = l;
-    alertEmail = email;
+    const snap = await getDashboardSnapshot();
+    targets = snap.targets;
+    runs = snap.runs;
+    activeRun = snap.activeRun;
+    results = snap.results;
+    alertEmail = snap.alertEmail;
   } catch (err) {
     initialError =
       err instanceof Error
@@ -51,8 +39,8 @@ async function DashboardLoader() {
     <CrawlerDashboard
       initialTargets={targets}
       initialRuns={runs}
-      initialActiveRun={latest.run}
-      initialResults={latest.results}
+      initialActiveRun={activeRun}
+      initialResults={results}
       initialAlertEmail={alertEmail}
       initialError={initialError}
       isVercelWithoutTurso={isVercelWithoutTurso}
