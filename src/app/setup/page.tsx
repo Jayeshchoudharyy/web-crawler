@@ -15,16 +15,15 @@ export default function SetupGuidePage() {
       </div>
 
       <span className="inline-block rounded-full bg-[#10B981]/15 px-3 py-1 text-xs font-semibold text-[#10B981]">
-        100% Free Cloud Deployment &amp; Email Guide
+        100% Self-Contained Cloud Setup (Zero GitHub Actions)
       </span>
       <h1 className="text-2xl font-bold tracking-tight text-[var(--text-primary)] sm:text-3xl">
-        Deploy Online (Vercel + Turso Cloud + GitHub Actions + SMTP / Resend)
+        Deploy Online (Vercel + Built-in Self-Crawler + Turso Cloud + Email)
       </h1>
       <p className="text-sm leading-relaxed text-[var(--text-secondary)]">
-        Vercel hosts your Next.js SaaS dashboard for free, Turso stores your
-        URLs and historical metrics persistently, GitHub Actions executes
-        Playwright twice daily at no cost, and SMTP (Gmail App Password) or
-        Resend delivers full HTML reports.
+        Your custom TypeScript HTTP + Cheerio crawler runs directly inside your
+        Next.js backend (both on Vercel Serverless and locally) with zero
+        external GitHub Actions or Playwright browser dependencies.
       </p>
 
       <section className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-6">
@@ -76,29 +75,7 @@ SMTP_PASS=your-16-char-app-password`}
 
       <section className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-6">
         <h2 className="text-base font-bold text-[var(--text-primary)]">
-          Step 3: Add GitHub Actions Repository Secrets
-        </h2>
-        <ol className="mt-3 list-decimal space-y-2 pl-5 text-xs text-[var(--text-secondary)]">
-          <li>
-            In GitHub Repo →{" "}
-            <strong className="text-[var(--text-primary)]">
-              Settings → Secrets and variables → Actions
-            </strong>
-            , add <code>TURSO_DATABASE_URL</code>, <code>TURSO_AUTH_TOKEN</code>
-            , <code>ALERT_EMAIL_TO</code>, and your SMTP or{" "}
-            <code>RESEND_API_KEY</code> credentials.
-          </li>
-          <li>
-            <code>.github/workflows/crawl.yml</code> runs automatically{" "}
-            <strong className="text-[var(--text-primary)]">twice daily</strong>{" "}
-            (<code>23 4,16 * * *</code> UTC).
-          </li>
-        </ol>
-      </section>
-
-      <section className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-6">
-        <h2 className="text-base font-bold text-[var(--text-primary)]">
-          Step 4: Configure Vercel Environment Variables
+          Step 3: Configure Vercel Environment Variables &amp; Built-in Cron
         </h2>
         <ol className="mt-3 list-decimal space-y-2 pl-5 text-xs text-[var(--text-secondary)]">
           <li>
@@ -107,12 +84,18 @@ SMTP_PASS=your-16-char-app-password`}
             Settings.
           </li>
           <li>
-            Add <code>GITHUB_TOKEN</code> and <code>GITHUB_REPO</code> so
-            clicking{" "}
+            <code>vercel.json</code> automatically schedules{" "}
+            <code>/api/cron/crawl</code> daily (04:23 UTC) using your built-in
+            self-crawler, and clicking{" "}
             <strong className="text-[var(--text-primary)]">
               Run Crawl Now
             </strong>{" "}
-            on Vercel dispatches GitHub Actions remotely.
+            executes immediately on Vercel without any GitHub token!
+          </li>
+          <li>
+            If you want a second daily scheduled run on the Vercel Hobby plan,
+            point a free HTTP cron ping (e.g. cron-job.org) to{" "}
+            <code>https://your-app.vercel.app/api/cron/crawl</code>.
           </li>
         </ol>
       </section>

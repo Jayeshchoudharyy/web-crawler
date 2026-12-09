@@ -60,20 +60,18 @@ export function getNextScheduledCrawlText(): string {
   const now = new Date();
   const candidates: Date[] = [];
   for (const offsetDay of [0, 1]) {
-    for (const utcHour of [4, 16]) {
-      const d = new Date(
-        Date.UTC(
-          now.getUTCFullYear(),
-          now.getUTCMonth(),
-          now.getUTCDate() + offsetDay,
-          utcHour,
-          23,
-          0
-        )
-      );
-      if (d.getTime() > now.getTime()) {
-        candidates.push(d);
-      }
+    const d = new Date(
+      Date.UTC(
+        now.getUTCFullYear(),
+        now.getUTCMonth(),
+        now.getUTCDate() + offsetDay,
+        4,
+        23,
+        0
+      )
+    );
+    if (d.getTime() > now.getTime()) {
+      candidates.push(d);
     }
   }
   const next = candidates[0];

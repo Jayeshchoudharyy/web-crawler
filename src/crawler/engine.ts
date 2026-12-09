@@ -1,4 +1,4 @@
-import { chromium, type Browser, type BrowserContext, type Page } from "playwright";
+import * as cheerio from "cheerio";
 import {
   createCrawlRun,
   finishCrawlRun,
@@ -9,10 +9,7 @@ import {
   saveCrawlResultsBulk,
 } from "@/lib/db";
 import { sendEmailReport } from "@/lib/email";
-import {
-  describeHttpStatus,
-  describeNetworkError,
-} from "@/lib/http-codes";
+import { describeHttpStatus, describeNetworkError } from "@/lib/http-codes";
 import { sendTelegramAlert } from "@/lib/telegram";
 import type {
   BrokenLinkItem,
@@ -63,60 +60,15 @@ const ANTI_BOT_MARKERS = [
   "h-captcha",
 ];
 
-const BLOCKED_RESOURCE_TYPES = new Set(["image", "media", "font"]);
-const BLOCKED_ANALYTICS_HOSTS = [
-  "google-analytics.com",
-  "googletagmanager.com",
-  "connect.facebook.net",
-  "hotjar.com",
-  "clarity.ms",
-];
+const USER_AGENT =
+  "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36 WebQASelfCrawler/2.0";
 
 interface ReachabilityResult {
   statusCode: number | null;
   ok: boolean;
   bodySnippet: string;
+  durationMs: number;
   error: string | null;
-}
-
-export async function launchCrawlerBrowser(): Promise<Browser> {
-  const customPath = process.env.PLAYWRIGHT_EXECUTABLE_PATH?.trim();
-  const launchArgs = [
-    "--no-sandbox",
-    "--disable-setuid-sandbox",
-    "--disable-dev-shm-usage",
-    "--disable-gpu",
-  ];
-
-  if (customPath) {
-    return chromium.launch({
-      headless: true,
-      executablePath: customPath,
-      args: launchArgs,
-    });
-  }
-
-  try {
-    return await chromium.launch({
-      headless: true,
-      args: launchArgs,
-    });
-  } catch {
-    for (const channel of ["chrome", "msedge"] as const) {
-      try {
-        return await chromium.launch({
-          headless: true,
-          channel,
-          args: launchArgs,
-        });
-      } catch {
-        // try next browser
-      }
-    }
-    throw new Error(
-      "Could not launch Chromium, Chrome, or Edge. Run `npx playwright install chromium`."
-    );
-  }
 }
 
 function parseExpectedStatuses(raw: string): Set<number> {
@@ -138,7 +90,7 @@ function normalizeLinkForComparison(rawUrl: string, baseUrl: string): string {
 function checkUrlReachabilityCached(
   url: string,
   cache: Map<string, Promise<ReachabilityResult>>,
-  timeoutMs = 7000
+  timeoutMs = 6000
 ): Promise<ReachabilityResult> {
   const existing = cache.get(url);
   if (existing) return existing;
@@ -146,6 +98,7 @@ function checkUrlReachabilityCached(
   const promise = (async (): Promise<ReachabilityResult> => {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeoutMs);
+    const startMs = Date.now();
 
     try {
       const res = await fetch(url, {
@@ -153,8 +106,8 @@ function checkUrlReachabilityCached(
         redirect: "follow",
         signal: controller.signal,
         headers: {
-          "User-Agent":
-            "Mozilla/5.0 (compatible; WebQACrawler/1.0; +https://github.com)",
+          "User-Agent": USER_AGENT,
+          Accept: "text/html,application/xhtml+xml,*/*;q=0.8",
         },
       });
       const text = await res.text();
@@ -162,6 +115,7 @@ function checkUrlReachabilityCached(
         statusCode: res.status,
         ok: res.status >= 200 && res.status < 400,
         bodySnippet: text.slice(0, 4000).toLowerCase(),
+        durationMs: Date.now() - startMs,
         error: res.ok ? null : describeHttpStatus(res.status),
       };
     } catch (err) {
@@ -171,6 +125,7 @@ function checkUrlReachabilityCached(
         statusCode: null,
         ok: false,
         bodySnippet: "",
+        durationMs: Date.now() - startMs,
         error: describeNetworkError(rawMsg),
       };
     } finally {
@@ -182,67 +137,78 @@ function checkUrlReachabilityCached(
   return promise;
 }
 
+type CheerioNode = ReturnType<cheerio.CheerioAPI>[number];
+
+function isElementHidden($: cheerio.CheerioAPI, el: CheerioNode): boolean {
+  const $el = $(el);
+  if ($el.attr("hidden") !== undefined) return true;
+  if ($el.is("input") && ($el.attr("type") || "").toLowerCase() === "hidden") {
+    return true;
+  }
+  const style = ($el.attr("style") || "").toLowerCase();
+  if (/display\s*:\s*none|visibility\s*:\s*hidden/.test(style)) {
+    return true;
+  }
+  const parentHidden = $el
+    .parents()
+    .slice(0, 3)
+    .toArray()
+    .some((p) => {
+      const pStyle = ($(p).attr("style") || "").toLowerCase();
+      return /display\s*:\s*none|visibility\s*:\s*hidden/.test(pStyle);
+    });
+  return parentHidden;
+}
+
+function extractOnclickUrl(onclickAttr?: string): string | null {
+  if (!onclickAttr) return null;
+  const match = onclickAttr.match(/https?:\/\/[^\s'"]+/);
+  return match ? match[0] : null;
+}
+
 async function auditButtons(
-  page: Page,
+  $: cheerio.CheerioAPI,
   baseUrl: string,
   target: CrawlTarget,
   urlCache: Map<string, Promise<ReachabilityResult>>
 ): Promise<ButtonAudit> {
-  const rawButtons = await page.evaluate((customSelector) => {
-    const selector =
-      customSelector ||
-      'button, input[type="submit"], input[type="button"], [role="button"], a[class*="btn"], a[class*="button"], [data-payment-link]';
-    const elements = Array.from(document.querySelectorAll(selector));
+  const selector =
+    target.button_selector ||
+    'button, input[type="submit"], input[type="button"], [role="button"], a[class*="btn"], a[class*="button"], a[class*="elementor-button"], [data-payment-link]';
 
-    return elements.map((el) => {
-      const style = window.getComputedStyle(el);
-      const rect = el.getBoundingClientRect();
-      const visible =
-        style.display !== "none" &&
-        style.visibility !== "hidden" &&
-        rect.width > 0 &&
-        rect.height > 0;
-
+  const rawButtons = $(selector)
+    .toArray()
+    .map((el) => {
+      const $el = $(el);
+      const visible = !isElementHidden($, el);
+      const tag = String($el.prop("tagName") || "div").toLowerCase();
       const text = (
-        el.textContent ||
-        (el as HTMLInputElement).value ||
-        el.getAttribute("aria-label") ||
-        el.getAttribute("title") ||
+        $el.text() ||
+        $el.attr("value") ||
+        $el.attr("aria-label") ||
+        $el.attr("title") ||
         ""
       )
         .replace(/\s+/g, " ")
         .trim();
 
       const disabled =
-        (el as HTMLButtonElement).disabled === true ||
-        el.getAttribute("aria-disabled") === "true";
+        $el.attr("disabled") !== undefined ||
+        $el.attr("aria-disabled") === "true";
 
       const dataUrl =
-        el.getAttribute("data-payment-url") ||
-        el.getAttribute("data-checkout-url") ||
-        el.getAttribute("data-href");
-
-      const directHref = el.getAttribute("href");
-      const parentAnchorHref = el.closest("a")?.getAttribute("href") || null;
-
-      const onclick = el.getAttribute("onclick") || "";
-      const onclickMatch = onclick.match(/https?:\/\/[^\s'"]+/);
+        $el.attr("data-payment-url") ||
+        $el.attr("data-checkout-url") ||
+        $el.attr("data-href");
+      const directHref = $el.attr("href");
+      const parentAnchorHref = $el.closest("a").attr("href");
+      const onclickUrl = extractOnclickUrl($el.attr("onclick"));
 
       const href =
-        dataUrl ||
-        directHref ||
-        parentAnchorHref ||
-        (onclickMatch ? onclickMatch[0] : null);
+        dataUrl || directHref || parentAnchorHref || onclickUrl || null;
 
-      return {
-        tag: el.tagName.toLowerCase(),
-        text,
-        visible,
-        disabled,
-        href,
-      };
+      return { tag, text, visible, disabled, href };
     });
-  }, target.button_selector);
 
   const issues: ButtonIssue[] = [];
   let visibleCount = 0;
@@ -314,7 +280,7 @@ async function auditButtons(
     }
   }
 
-  // Verify up to 8 unique button destination URLs IN PARALLEL (with shared cache)
+  // Verify up to 8 unique button destination URLs in parallel
   const uniqueToVerify: Array<{ text: string; tag: string; href: string }> = [];
   const seenUrls = new Set<string>();
   for (const item of linksToVerify) {
@@ -326,7 +292,7 @@ async function auditButtons(
   const linkChecks = await Promise.all(
     uniqueToVerify.map(async (item) => ({
       item,
-      check: await checkUrlReachabilityCached(item.href, urlCache, 7000),
+      check: await checkUrlReachabilityCached(item.href, urlCache, 5000),
     }))
   );
 
@@ -343,7 +309,6 @@ async function auditButtons(
     }
   }
 
-  // Check whether ALL visible buttons on the page contain the SAME link
   let sameLinkStatus: ButtonAudit["sameLinkStatus"] = "skipped";
   let matchedLink: string | null = null;
   const mismatchedButtons: MismatchedButton[] = [];
@@ -406,50 +371,64 @@ async function auditButtons(
   };
 }
 
-async function auditTimer(
-  page: Page,
+function auditTimer(
+  $: cheerio.CheerioAPI,
+  htmlLower: string,
   customSelector: string | null
-): Promise<TimerAudit> {
-  const readTimer = async () => {
-    return page.evaluate((explicitSel) => {
-      const candidates = explicitSel
-        ? [explicitSel]
-        : [
-            "[data-timer]",
-            "[data-countdown]",
-            ".timer",
-            ".countdown",
-            '[class*="timer"]',
-            '[class*="countdown"]',
-          ];
+): TimerAudit {
+  const candidates = customSelector
+    ? [customSelector]
+    : [
+        "[data-timer]",
+        "[data-countdown]",
+        ".elementor-countdown-wrapper",
+        ".timer",
+        ".countdown",
+        '[class*="timer"]',
+        '[class*="countdown"]',
+        "[data-date]",
+      ];
 
-      for (const sel of candidates) {
-        const el = document.querySelector(sel);
-        if (el) {
-          const text = (el.textContent || "").replace(/\s+/g, " ").trim();
-          if (text) {
-            return { selectorUsed: sel, text };
-          }
-        }
-      }
+  let foundSel: string | null = null;
+  let foundEl: ReturnType<cheerio.CheerioAPI> | null = null;
+  let foundText = "";
 
-      const all = Array.from(
-        document.querySelectorAll("span, div, p, strong, time")
+  for (const sel of candidates) {
+    const el = $(sel).first();
+    if (el.length > 0) {
+      const txt = el.text().replace(/\s+/g, " ").trim();
+      const hasDateAttr = Boolean(
+        el.attr("data-date") ||
+          el.attr("data-expire") ||
+          el.attr("data-end") ||
+          el.attr("data-deadline")
       );
-      for (const el of all) {
-        if (el.children.length > 2) continue;
-        const text = (el.textContent || "").replace(/\s+/g, " ").trim();
-        if (/^\d{1,2}:\d{2}(:\d{2})?$/.test(text)) {
-          return { selectorUsed: el.tagName.toLowerCase(), text };
-        }
+      if (txt || hasDateAttr) {
+        foundSel = sel;
+        foundEl = el;
+        foundText = txt;
+        break;
       }
+    }
+  }
 
-      return null;
-    }, customSelector);
-  };
+  // Fallback: literal HH:MM or HH:MM:SS elements
+  if (!foundEl) {
+    const all = $("span, div, p, strong, time").toArray();
+    for (const el of all) {
+      const $el = $(el);
+      if ($el.children().length > 2) continue;
+      const txt = $el.text().replace(/\s+/g, " ").trim();
+      if (/^\d{1,2}:\d{2}(:\d{2})?$/.test(txt)) {
+        foundSel = String($el.prop("tagName") || "span").toLowerCase();
+        foundEl = $el;
+        foundText = txt;
+        break;
+      }
+    }
+  }
 
-  const first = await readTimer();
-  if (!first) {
+  if (!foundEl || !foundSel) {
     return {
       status: "not_found",
       selectorUsed: customSelector,
@@ -461,116 +440,119 @@ async function auditTimer(
     };
   }
 
-  if (/^(00:)?00:00$|^0+\s*s(ec)?$|expired/i.test(first.text)) {
+  if (/^(00:)?00:00$|^0+\s*s(ec)?$|expired/i.test(foundText)) {
     return {
       status: "expired",
-      selectorUsed: first.selectorUsed,
-      initialText: first.text,
-      afterText: first.text,
-      message: `Timer already expired ("${first.text}")`,
+      selectorUsed: foundSel,
+      initialText: foundText,
+      afterText: foundText,
+      message: `Timer already expired ("${foundText}")`,
     };
   }
 
-  // Wait 1.1 seconds (sufficient for 1-second interval timers to tick)
-  await page.waitForTimeout(1100);
-  const second = await readTimer();
-  const afterText = second?.text ?? first.text;
+  // Inspect explicit timestamp attributes (data-date / data-expire / data-end)
+  const rawDeadline =
+    foundEl.attr("data-date") ||
+    foundEl.attr("data-expire") ||
+    foundEl.attr("data-end") ||
+    foundEl.attr("data-deadline");
 
-  if (/^(00:)?00:00$|^0+\s*s(ec)?$|expired/i.test(afterText)) {
-    return {
-      status: "expired",
-      selectorUsed: first.selectorUsed,
-      initialText: first.text,
-      afterText,
-      message: `Timer reached expiration ("${afterText}")`,
-    };
+  if (rawDeadline) {
+    const numeric = Number(rawDeadline);
+    const ms = !Number.isNaN(numeric)
+      ? numeric < 10_000_000_000
+        ? numeric * 1000
+        : numeric
+      : Date.parse(rawDeadline);
+    if (!Number.isNaN(ms)) {
+      if (ms <= Date.now()) {
+        return {
+          status: "expired",
+          selectorUsed: foundSel,
+          initialText: foundText || rawDeadline,
+          afterText: foundText || rawDeadline,
+          message: `Countdown deadline expired (${new Date(ms).toISOString()})`,
+        };
+      }
+      return {
+        status: "ticking",
+        selectorUsed: foundSel,
+        initialText: foundText || rawDeadline,
+        afterText: new Date(ms).toISOString(),
+        message: `Countdown active until ${new Date(ms).toLocaleString()}`,
+      };
+    }
   }
 
-  if (afterText !== first.text) {
+  const hasTimerScript =
+    htmlLower.includes("setinterval") ||
+    htmlLower.includes("countdown") ||
+    htmlLower.includes("evergreen") ||
+    htmlLower.includes("data-evergreen");
+
+  if (hasTimerScript || foundEl.hasClass("elementor-countdown-wrapper")) {
     return {
       status: "ticking",
-      selectorUsed: first.selectorUsed,
-      initialText: first.text,
-      afterText,
-      message: `Timer is actively ticking (${first.text} → ${afterText})`,
+      selectorUsed: foundSel,
+      initialText: foundText || "(dynamic widget)",
+      afterText: "Active script",
+      message: `Countdown widget active (${foundText || foundSel})`,
     };
   }
 
   return {
     status: "frozen",
-    selectorUsed: first.selectorUsed,
-    initialText: first.text,
-    afterText,
-    message: `Timer appears frozen at "${first.text}" after 1.1s`,
+    selectorUsed: foundSel,
+    initialText: foundText,
+    afterText: foundText,
+    message: `Static timer text "${foundText}" detected without dynamic script/deadline`,
   };
 }
 
 async function auditPaymentLinks(
-  page: Page,
+  $: cheerio.CheerioAPI,
   baseUrl: string,
   customSelector: string | null,
   urlCache: Map<string, Promise<ReachabilityResult>>
 ): Promise<PaymentLinkCheck[]> {
-  const candidates = await page.evaluate(
-    ({ explicitSel, keywordSource, domains }) => {
-      const kwRegex = new RegExp(keywordSource, "i");
-      const selector = explicitSel || "a, button";
-      const elements = Array.from(document.querySelectorAll(selector));
-      const found: Array<{ label: string; rawUrl: string }> = [];
+  const selector = customSelector || "a, button";
+  const candidates: Array<{ label: string; rawUrl: string }> = [];
 
-      for (const el of elements) {
-        const label = (
-          el.textContent ||
-          el.getAttribute("aria-label") ||
-          ""
-        )
-          .replace(/\s+/g, " ")
-          .trim();
+  $(selector).each((_, el) => {
+    const $el = $(el);
+    const label = (
+      $el.text() ||
+      $el.attr("aria-label") ||
+      ""
+    )
+      .replace(/\s+/g, " ")
+      .trim();
 
-        const href = el.getAttribute("href");
-        const parentHref = el.closest("a")?.getAttribute("href") || null;
-        const dataUrl =
-          el.getAttribute("data-payment-url") ||
-          el.getAttribute("data-checkout-url") ||
-          el.getAttribute("data-href");
-        const onclick = el.getAttribute("onclick") || "";
-        const onclickMatch = onclick.match(/https?:\/\/[^\s'"]+/);
-        const rawUrl =
-          dataUrl ||
-          href ||
-          parentHref ||
-          (onclickMatch ? onclickMatch[0] : "");
+    const href = $el.attr("href");
+    const parentHref = $el.closest("a").attr("href");
+    const dataUrl =
+      $el.attr("data-payment-url") ||
+      $el.attr("data-checkout-url") ||
+      $el.attr("data-href");
+    const onclickUrl = extractOnclickUrl($el.attr("onclick"));
+    const rawUrl = dataUrl || href || parentHref || onclickUrl || "";
 
-        const isPaymentFlag =
-          el.hasAttribute("data-payment-link") || Boolean(explicitSel);
-        const matchesKeyword = kwRegex.test(label) || kwRegex.test(rawUrl);
-        const matchesDomain = domains.some((d) =>
-          rawUrl.toLowerCase().includes(d)
-        );
+    const isPaymentFlag =
+      $el.attr("data-payment-link") !== undefined || Boolean(customSelector);
+    const matchesKeyword =
+      PAYMENT_KEYWORDS.test(label) || PAYMENT_KEYWORDS.test(rawUrl);
+    const matchesDomain = PAYMENT_DOMAINS.some((d) =>
+      rawUrl.toLowerCase().includes(d)
+    );
 
-        if (isPaymentFlag || matchesKeyword || matchesDomain) {
-          if (rawUrl && !rawUrl.startsWith("javascript:") && rawUrl !== "#") {
-            found.push({
-              label: label || "Payment Button",
-              rawUrl,
-            });
-          } else if (isPaymentFlag) {
-            found.push({
-              label: label || "Payment Button",
-              rawUrl: "",
-            });
-          }
-        }
+    if (isPaymentFlag || matchesKeyword || matchesDomain) {
+      if (rawUrl && !rawUrl.startsWith("javascript:") && rawUrl !== "#") {
+        candidates.push({ label: label || "Payment Button", rawUrl });
+      } else if (isPaymentFlag) {
+        candidates.push({ label: label || "Payment Button", rawUrl: "" });
       }
-
-      return found;
-    },
-    {
-      explicitSel: customSelector,
-      keywordSource: PAYMENT_KEYWORDS.source,
-      domains: PAYMENT_DOMAINS,
     }
-  );
+  });
 
   const missingOrMalformed: PaymentLinkCheck[] = [];
   const toCheck: Array<{ label: string; resolvedUrl: string }> = [];
@@ -609,7 +591,6 @@ async function auditPaymentLinks(
     toCheck.push({ label: item.label, resolvedUrl });
   }
 
-  // Check all unique payment URLs IN PARALLEL (reusing shared cache)
   const checked = await Promise.all(
     toCheck.map(async ({ label, resolvedUrl }) => {
       const parsed = new URL(resolvedUrl);
@@ -620,7 +601,7 @@ async function auditPaymentLinks(
       const check = await checkUrlReachabilityCached(
         resolvedUrl,
         urlCache,
-        8000
+        7000
       );
       const expiredMarker = EXPIRED_PAYMENT_MARKERS.find((m) =>
         check.bodySnippet.includes(m)
@@ -652,7 +633,6 @@ async function auditPaymentLinks(
 }
 
 async function crawlSingleTarget(
-  context: BrowserContext,
   target: CrawlTarget,
   runId: number,
   urlCache: Map<string, Promise<ReachabilityResult>>
@@ -661,155 +641,49 @@ async function crawlSingleTarget(
   const maxAttempts = 2;
 
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
-    const page = await context.newPage();
     const startMs = Date.now();
-
-    const consoleErrors: string[] = [];
-    const failedRequests: Array<{ url: string; status: number }> = [];
-    const requestTimings = new Map<
-      string,
-      { startedAt: number; resourceType: string }
-    >();
-    const slowRequests: Array<{
-      url: string;
-      durationMs: number;
-      resourceType: string;
-    }> = [];
-
-    await page.addInitScript(() => {
-      try {
-        (window as unknown as { __webqaLcp?: number; __webqaCls?: number }).__webqaLcp = 0;
-        (window as unknown as { __webqaLcp?: number; __webqaCls?: number }).__webqaCls = 0;
-        if (typeof PerformanceObserver !== "undefined") {
-          new PerformanceObserver((entryList) => {
-            const entries = entryList.getEntries();
-            const last = entries[entries.length - 1];
-            if (last) {
-              (window as unknown as { __webqaLcp?: number }).__webqaLcp = Math.round(last.startTime);
-            }
-          }).observe({ type: "largest-contentful-paint", buffered: true });
-
-          new PerformanceObserver((entryList) => {
-            for (const entry of entryList.getEntries() as Array<
-              PerformanceEntry & { value?: number; hadRecentInput?: boolean }
-            >) {
-              if (!entry.hadRecentInput && typeof entry.value === "number") {
-                const win = window as unknown as { __webqaCls?: number };
-                win.__webqaCls = (win.__webqaCls || 0) + entry.value;
-              }
-            }
-          }).observe({ type: "layout-shift", buffered: true });
-        }
-      } catch {
-        // ignore unsupported browser performance observer
-      }
-    });
-
-    // Fulfill heavy media/fonts/analytics with empty 200 responses so pages
-    // load 3-5x faster without triggering browser ERR_FAILED console errors.
-    await page.route("**/*", (route) => {
-      const req = route.request();
-      const type = req.resourceType();
-      if (BLOCKED_RESOURCE_TYPES.has(type)) {
-        return route.fulfill({
-          status: 200,
-          contentType: "application/octet-stream",
-          body: "",
-        });
-      }
-      const reqUrl = req.url();
-      if (BLOCKED_ANALYTICS_HOSTS.some((h) => reqUrl.includes(h))) {
-        return route.fulfill({
-          status: 200,
-          contentType: "application/javascript",
-          body: "",
-        });
-      }
-      return route.continue();
-    });
-
-    page.on("request", (req) => {
-      requestTimings.set(req.url(), {
-        startedAt: Date.now(),
-        resourceType: req.resourceType(),
-      });
-    });
-    page.on("requestfinished", (req) => {
-      const timing = requestTimings.get(req.url());
-      if (timing) {
-        const dur = Date.now() - timing.startedAt;
-        if (dur > 1500 && slowRequests.length < 10) {
-          slowRequests.push({
-            url: req.url(),
-            durationMs: dur,
-            resourceType: timing.resourceType,
-          });
-        }
-      }
-    });
-    page.on("console", (msg) => {
-      if (msg.type() === "error") {
-        consoleErrors.push(msg.text().slice(0, 240));
-      }
-    });
-    page.on("pageerror", (err) => {
-      consoleErrors.push(`Uncaught exception: ${err.message.slice(0, 200)}`);
-    });
-    page.on("response", (res) => {
-      const status = res.status();
-      if (status >= 400 && !res.url().endsWith("/favicon.ico")) {
-        failedRequests.push({ url: res.url(), status });
-      }
-    });
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 12000);
 
     try {
-      const response = await page.goto(target.url, {
-        waitUntil: "domcontentloaded",
-        timeout: 12000,
+      const response = await fetch(target.url, {
+        method: "GET",
+        redirect: "follow",
+        signal: controller.signal,
+        headers: {
+          "User-Agent": USER_AGENT,
+          Accept:
+            "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+        },
       });
+      const ttfbMs = Date.now() - startMs;
+      const html = await response.text();
+      clearTimeout(timeout);
 
-      // Brief hydration wait only when inspecting DOM elements
-      if (
-        target.check_buttons === 1 ||
-        target.check_timers === 1 ||
-        target.check_payment_links === 1
-      ) {
-        await page.waitForTimeout(150);
-      }
+      const parseStart = Date.now();
+      const statusCode = response.status;
+      const finalUrl = response.url || target.url;
+      const expectedOk = expectedSet.has(statusCode);
+      const pageLoaded = statusCode < 400;
 
-      const statusCode = response ? response.status() : null;
-      const responseTimeMs = Date.now() - startMs;
-      const finalUrl = page.url();
-      const expectedOk =
-        statusCode !== null ? expectedSet.has(statusCode) : false;
-      const pageLoaded = statusCode !== null && statusCode < 400;
+      const contentType = response.headers.get("content-type") || "";
+      const isHtmlPage =
+        contentType.includes("text/html") || /<html|<body|<div/i.test(html);
+      const htmlLower = html.toLowerCase();
 
       const errorMessages: string[] = [];
-
-      if (statusCode === null) {
-        errorMessages.push("Page did not load (no HTTP response received)");
-      } else if (!expectedOk) {
+      if (!expectedOk) {
         errorMessages.push(
           `Expected HTTP [${target.expected_statuses}] but got ${describeHttpStatus(statusCode)}`
         );
       }
 
-      const bodyLower = (
-        await page.evaluate(() => document.body?.innerText || "")
-      )
-        .slice(0, 4000)
-        .toLowerCase();
-
-      const antiBotHit = ANTI_BOT_MARKERS.find((m) => bodyLower.includes(m));
+      const antiBotHit = ANTI_BOT_MARKERS.find((m) => htmlLower.includes(m));
       if (antiBotHit && !expectedOk) {
         errorMessages.push(
           `Blocked by anti-bot/CAPTCHA challenge ("${antiBotHit}")`
         );
       }
-
-      const contentType = response?.headers()["content-type"] || "";
-      const isHtmlPage =
-        contentType.includes("text/html") || bodyLower.length > 0;
 
       const parsedFinalUrl = new URL(finalUrl);
       const isHttpsPage =
@@ -818,6 +692,17 @@ async function crawlSingleTarget(
         parsedFinalUrl.hostname === "127.0.0.1";
       const redirected =
         finalUrl.replace(/\/+$/, "") !== target.url.replace(/\/+$/, "");
+
+      const $ = cheerio.load(html);
+      const dclMs = Date.now() - startMs;
+
+      const consoleErrors: string[] = [];
+      const failedRequests: Array<{ url: string; status: number }> = [];
+      const slowRequests: Array<{
+        url: string;
+        durationMs: number;
+        resourceType: string;
+      }> = [];
 
       let meta: PageMetaAudit = {
         title: null,
@@ -840,357 +725,6 @@ async function crawlSingleTarget(
         seoIssues: [],
       };
 
-      let performance: PerformanceAudit = {
-        domContentLoadedMs: null,
-        loadEventMs: null,
-        fcpMs: null,
-        lcpMs: null,
-        clsScore: null,
-        slowRequests: slowRequests.slice(0, 10),
-      };
-
-      if (isHtmlPage) {
-        const domSnapshot = await page.evaluate(
-          ({ reqText, pageOrigin }) => {
-            const title = document.title?.trim() || null;
-            const descEl = document.querySelector('meta[name="description"]');
-            const hasDescription = Boolean(
-              descEl?.getAttribute("content")?.trim()
-            );
-            const robotsEl = document.querySelector('meta[name="robots"]');
-            const robotsContent =
-              robotsEl?.getAttribute("content")?.trim() || null;
-            const hasNoindex = Boolean(
-              robotsContent?.toLowerCase().includes("noindex")
-            );
-            const canonicalUrl =
-              document
-                .querySelector('link[rel="canonical"]')
-                ?.getAttribute("href")
-                ?.trim() || null;
-
-            const h1Elements = Array.from(document.querySelectorAll("h1"));
-            const h1Texts = h1Elements
-              .map((el) => (el.textContent || "").replace(/\s+/g, " ").trim())
-              .filter(Boolean)
-              .slice(0, 5);
-
-            const imgs = Array.from(document.querySelectorAll("img"));
-            const emptyImageSrcCount = imgs.filter(
-              (img) => !img.getAttribute("src")?.trim()
-            ).length;
-            const missingAltCount = imgs.filter(
-              (img) => img.getAttribute("alt") === null || !img.getAttribute("alt")?.trim()
-            ).length;
-
-            const hasOgTags = Boolean(
-              document.querySelector('meta[property="og:title"]') &&
-                document.querySelector('meta[property="og:description"]')
-            );
-            const hasTwitterTags = Boolean(
-              document.querySelector('meta[name="twitter:card"]') ||
-                document.querySelector('meta[name="twitter:title"]')
-            );
-
-            let requiredTextMatched: boolean | null = null;
-            if (reqText) {
-              const text = (document.body?.innerText || "").toLowerCase();
-              requiredTextMatched = text.includes(reqText.toLowerCase());
-            }
-
-            // Collect up to 6 internal and 4 external HTTP(S) anchors to check
-            const internalCandidates: Array<{ url: string; text: string }> = [];
-            const externalCandidates: Array<{ url: string; text: string }> = [];
-            const seenHref = new Set<string>();
-            for (const anchor of Array.from(document.querySelectorAll("a[href]"))) {
-              const href = anchor.getAttribute("href")?.trim();
-              if (
-                !href ||
-                href.startsWith("#") ||
-                href.startsWith("mailto:") ||
-                href.startsWith("tel:") ||
-                href.startsWith("javascript:")
-              ) {
-                continue;
-              }
-              try {
-                const resolved = new URL(href, window.location.href);
-                if (
-                  resolved.protocol !== "http:" &&
-                  resolved.protocol !== "https:"
-                ) {
-                  continue;
-                }
-                const abs = resolved.toString();
-                if (seenHref.has(abs)) continue;
-                seenHref.add(abs);
-                const text = (anchor.textContent || "")
-                  .replace(/\s+/g, " ")
-                  .trim()
-                  .slice(0, 60);
-                if (resolved.origin === pageOrigin) {
-                  if (internalCandidates.length < 6) {
-                    internalCandidates.push({ url: abs, text: text || abs });
-                  }
-                } else if (externalCandidates.length < 4) {
-                  externalCandidates.push({ url: abs, text: text || abs });
-                }
-              } catch {
-                // skip malformed
-              }
-            }
-
-            // Capture Web Vitals & Navigation Timing safely
-            let domContentLoadedMs: number | null = null;
-            let loadEventMs: number | null = null;
-            let fcpMs: number | null = null;
-            let lcpMs: number | null = null;
-            let clsScore: number | null = null;
-
-            try {
-              const nav = window.performance.getEntriesByType(
-                "navigation"
-              )[0] as PerformanceNavigationTiming | undefined;
-              if (nav) {
-                domContentLoadedMs =
-                  nav.domContentLoadedEventEnd > 0
-                    ? Math.round(nav.domContentLoadedEventEnd)
-                    : null;
-                loadEventMs =
-                  nav.loadEventEnd > 0 ? Math.round(nav.loadEventEnd) : null;
-              }
-              const fcpEntry = window.performance
-                .getEntriesByType("paint")
-                .find((p) => p.name === "first-contentful-paint");
-              if (fcpEntry) {
-                fcpMs = Math.round(fcpEntry.startTime);
-              }
-              const win = window as unknown as {
-                __webqaLcp?: number;
-                __webqaCls?: number;
-              };
-              if (typeof win.__webqaLcp === "number" && win.__webqaLcp > 0) {
-                lcpMs = win.__webqaLcp;
-              }
-              if (typeof win.__webqaCls === "number") {
-                clsScore = Number(win.__webqaCls.toFixed(3));
-              }
-            } catch {
-              // ignore unsupported metrics
-            }
-
-            return {
-              title,
-              hasDescription,
-              robotsContent,
-              hasNoindex,
-              canonicalUrl,
-              h1Count: h1Elements.length,
-              h1Texts,
-              emptyImageSrcCount,
-              missingAltCount,
-              hasOgTags,
-              hasTwitterTags,
-              requiredTextMatched,
-              internalCandidates,
-              externalCandidates,
-              domContentLoadedMs,
-              loadEventMs,
-              fcpMs,
-              lcpMs,
-              clsScore,
-            };
-          },
-          { reqText: target.required_text, pageOrigin: parsedFinalUrl.origin }
-        );
-
-        const [internalChecks, externalChecks] = expectedOk
-          ? await Promise.all([
-              Promise.all(
-                domSnapshot.internalCandidates.map(async (item) => ({
-                  item,
-                  check: await checkUrlReachabilityCached(
-                    item.url,
-                    urlCache,
-                    5000
-                  ),
-                }))
-              ),
-              Promise.all(
-                domSnapshot.externalCandidates.map(async (item) => ({
-                  item,
-                  check: await checkUrlReachabilityCached(
-                    item.url,
-                    urlCache,
-                    5000
-                  ),
-                }))
-              ),
-            ])
-          : [[], []];
-
-        const brokenInternalLinks: BrokenLinkItem[] = internalChecks
-          .filter(({ check }) => !check.ok)
-          .map(({ item, check }) => ({
-            url: item.url,
-            text: item.text,
-            status: check.statusCode,
-            error: check.error,
-          }));
-        const brokenExternalLinks: BrokenLinkItem[] = externalChecks
-          .filter(({ check }) => !check.ok)
-          .map(({ item, check }) => ({
-            url: item.url,
-            text: item.text,
-            status: check.statusCode,
-            error: check.error,
-          }));
-
-        // Build deterministic on-page technical SEO checklist score (0-100)
-        const seoIssues: SeoIssue[] = [];
-        let seoScore = 100;
-
-        if (!domSnapshot.title) {
-          seoScore -= 18;
-          seoIssues.push({
-            check: "Missing <title>",
-            severity: "critical",
-            message: "Page has no <title> tag or title is empty.",
-            fix: "Add a unique 50–60 character <title> inside <head>.",
-          });
-        }
-        if (!domSnapshot.hasDescription) {
-          seoScore -= 14;
-          seoIssues.push({
-            check: "Missing Meta Description",
-            severity: "warning",
-            message: "Missing <meta name=\"description\"> tag.",
-            fix: "Add a concise 140–160 character meta description summarizing the page.",
-          });
-        }
-        if (domSnapshot.h1Count === 0) {
-          seoScore -= 15;
-          seoIssues.push({
-            check: "Missing H1 Heading",
-            severity: "critical",
-            message: "No <h1> heading found on the page.",
-            fix: "Add one clear primary <h1> heading describing the page topic.",
-          });
-        } else if (domSnapshot.h1Count > 1) {
-          seoScore -= 8;
-          seoIssues.push({
-            check: "Multiple H1 Headings",
-            severity: "warning",
-            message: `Found ${domSnapshot.h1Count} <h1> headings on this page.`,
-            fix: "Keep a single primary <h1> heading and use <h2>–<h6> for subsections.",
-          });
-        }
-        if (!domSnapshot.canonicalUrl) {
-          seoScore -= 10;
-          seoIssues.push({
-            check: "Missing Canonical URL",
-            severity: "warning",
-            message: "Missing <link rel=\"canonical\"> tag.",
-            fix: "Add a self-referencing canonical URL to prevent duplicate indexing.",
-          });
-        }
-        if (domSnapshot.hasNoindex) {
-          seoScore -= 12;
-          seoIssues.push({
-            check: "Noindex Robots Directive",
-            severity: "warning",
-            message: `Robots meta directive contains noindex ("${domSnapshot.robotsContent}").`,
-            fix: "Remove noindex if this page should be indexed by search engines.",
-          });
-        }
-        if (domSnapshot.missingAltCount > 0) {
-          seoScore -= Math.min(12, domSnapshot.missingAltCount * 2);
-          seoIssues.push({
-            check: "Missing Image Alt Text",
-            severity: "info",
-            message: `${domSnapshot.missingAltCount} image(s) are missing descriptive alt text.`,
-            fix: "Add meaningful alt attributes to all informative <img> tags.",
-          });
-        }
-        if (!domSnapshot.hasOgTags) {
-          seoScore -= 6;
-          seoIssues.push({
-            check: "Incomplete Open Graph Tags",
-            severity: "info",
-            message: "Missing og:title or og:description metadata.",
-            fix: "Add og:title and og:description meta tags for social sharing.",
-          });
-        }
-        if (!domSnapshot.hasTwitterTags) {
-          seoScore -= 5;
-          seoIssues.push({
-            check: "Missing Twitter Card Tags",
-            severity: "info",
-            message: "No twitter:card or twitter:title metadata detected.",
-            fix: "Add <meta name=\"twitter:card\" content=\"summary_large_image\">.",
-          });
-        }
-        if (brokenInternalLinks.length > 0) {
-          seoScore -= Math.min(15, brokenInternalLinks.length * 5);
-          seoIssues.push({
-            check: "Broken Internal Links",
-            severity: "critical",
-            message: `${brokenInternalLinks.length} internal link(s) failed reachability checks.`,
-            fix: "Update or remove broken internal href destinations.",
-          });
-        }
-        if (brokenExternalLinks.length > 0) {
-          seoScore -= Math.min(10, brokenExternalLinks.length * 4);
-          seoIssues.push({
-            check: "Broken External Links",
-            severity: "warning",
-            message: `${brokenExternalLinks.length} external link(s) returned errors or timeouts.`,
-            fix: "Verify or replace failing external links.",
-          });
-        }
-
-        meta = {
-          title: domSnapshot.title,
-          hasDescription: domSnapshot.hasDescription,
-          hasNoindex: domSnapshot.hasNoindex,
-          redirected,
-          isHttps: isHttpsPage,
-          emptyImageSrcCount: domSnapshot.emptyImageSrcCount,
-          requiredTextMatched: domSnapshot.requiredTextMatched,
-          canonicalUrl: domSnapshot.canonicalUrl,
-          h1Count: domSnapshot.h1Count,
-          h1Texts: domSnapshot.h1Texts,
-          missingAltCount: domSnapshot.missingAltCount,
-          robotsContent: domSnapshot.robotsContent,
-          hasOgTags: domSnapshot.hasOgTags,
-          hasTwitterTags: domSnapshot.hasTwitterTags,
-          brokenInternalLinks,
-          brokenExternalLinks,
-          seoScore: Math.max(0, Math.min(100, seoScore)),
-          seoIssues,
-        };
-
-        performance = {
-          domContentLoadedMs: domSnapshot.domContentLoadedMs,
-          loadEventMs: domSnapshot.loadEventMs,
-          fcpMs: domSnapshot.fcpMs,
-          lcpMs: domSnapshot.lcpMs,
-          clsScore: domSnapshot.clsScore,
-          slowRequests: slowRequests.slice(0, 10),
-        };
-
-        if (domSnapshot.requiredTextMatched === false && expectedOk) {
-          errorMessages.push(
-            `Required keyword "${target.required_text}" was not found on the page`
-          );
-        }
-        if (domSnapshot.emptyImageSrcCount > 0 && expectedOk) {
-          errorMessages.push(
-            `${domSnapshot.emptyImageSrcCount} image tag(s) have empty src attributes`
-          );
-        }
-      }
-
       const defaultButtons: ButtonAudit = {
         total: 0,
         visible: 0,
@@ -1211,53 +745,374 @@ async function crawlSingleTarget(
         message: "Timer check disabled for this target",
       };
 
-      // Run button, timer, and payment-link audits IN PARALLEL
-      const [buttons, timer, paymentLinks] = await Promise.all([
-        target.check_buttons === 1 && isHtmlPage && expectedOk
-          ? auditButtons(page, finalUrl, target, urlCache)
-          : Promise.resolve(defaultButtons),
-        target.check_timers === 1 && isHtmlPage && expectedOk
-          ? auditTimer(page, target.timer_selector)
-          : Promise.resolve(defaultTimer),
-        target.check_payment_links === 1 && isHtmlPage && expectedOk
-          ? auditPaymentLinks(page, finalUrl, target.payment_selector, urlCache)
-          : Promise.resolve([] as PaymentLinkCheck[]),
-      ]);
+      let buttons = defaultButtons;
+      let timer = defaultTimer;
+      let paymentLinks: PaymentLinkCheck[] = [];
 
-      if (buttons.sameLinkStatus === "mismatched") {
-        const details = buttons.mismatchedButtons
-          .map((m) => `"${m.name}" -> ${m.link}`)
-          .join("; ");
-        errorMessages.push(
-          `Buttons do NOT all contain the same link (${details})`
+      if (isHtmlPage) {
+        const title = $("title").first().text().trim() || null;
+        const hasDescription = Boolean(
+          $('meta[name="description"]').attr("content")?.trim()
         );
-      }
-      if (buttons.brokenHrefCount > 0) {
-        errorMessages.push(
-          `${buttons.brokenHrefCount} button destination link(s) failed`
+        const robotsContent =
+          $('meta[name="robots"]').attr("content")?.trim() || null;
+        const hasNoindex = Boolean(
+          robotsContent?.toLowerCase().includes("noindex")
         );
-      }
-      if (buttons.disabled > 0) {
-        errorMessages.push(`${buttons.disabled} disabled button(s) detected`);
-      }
-      if (buttons.emptyLabel > 0) {
-        errorMessages.push(
-          `${buttons.emptyLabel} visible button(s) have empty labels`
+        const canonicalUrl =
+          $('link[rel="canonical"]').attr("href")?.trim() || null;
+
+        const h1Els = $("h1").toArray();
+        const h1Texts = h1Els
+          .map((el) => $(el).text().replace(/\s+/g, " ").trim())
+          .filter(Boolean)
+          .slice(0, 5);
+
+        const imgs = $("img").toArray();
+        const emptyImageSrcCount = imgs.filter(
+          (img) => !$(img).attr("src")?.trim()
+        ).length;
+        const missingAltCount = imgs.filter(
+          (img) => !$(img).attr("alt")?.trim()
+        ).length;
+
+        const hasOgTags = Boolean(
+          $('meta[property="og:title"]').attr("content") &&
+            $('meta[property="og:description"]').attr("content")
         );
+        const hasTwitterTags = Boolean(
+          $('meta[name="twitter:card"]').attr("content") ||
+            $('meta[name="twitter:title"]').attr("content")
+        );
+
+        let requiredTextMatched: boolean | null = null;
+        if (target.required_text) {
+          const bodyText = $("body").text().toLowerCase();
+          requiredTextMatched = bodyText.includes(
+            target.required_text.toLowerCase()
+          );
+          if (!requiredTextMatched && expectedOk) {
+            errorMessages.push(
+              `Required keyword "${target.required_text}" was not found on the page`
+            );
+          }
+        }
+        if (emptyImageSrcCount > 0 && expectedOk) {
+          errorMessages.push(
+            `${emptyImageSrcCount} image tag(s) have empty src attributes`
+          );
+        }
+
+        // Gather sample internal/external anchors & static asset links
+        const internalCandidates: Array<{ url: string; text: string }> = [];
+        const externalCandidates: Array<{ url: string; text: string }> = [];
+        const seenAnchors = new Set<string>();
+
+        $("a[href]").each((_, el) => {
+          const href = $(el).attr("href")?.trim();
+          if (
+            !href ||
+            href.startsWith("#") ||
+            href.startsWith("mailto:") ||
+            href.startsWith("tel:") ||
+            href.startsWith("javascript:")
+          ) {
+            return;
+          }
+          try {
+            const resolved = new URL(href, finalUrl);
+            if (
+              resolved.protocol !== "http:" &&
+              resolved.protocol !== "https:"
+            ) {
+              return;
+            }
+            const abs = resolved.toString();
+            if (seenAnchors.has(abs)) return;
+            seenAnchors.add(abs);
+            const txt = $(el).text().replace(/\s+/g, " ").trim().slice(0, 60);
+            if (resolved.origin === parsedFinalUrl.origin) {
+              if (internalCandidates.length < 5) {
+                internalCandidates.push({ url: abs, text: txt || abs });
+              }
+            } else if (externalCandidates.length < 3) {
+              externalCandidates.push({ url: abs, text: txt || abs });
+            }
+          } catch {
+            // ignore malformed
+          }
+        });
+
+        const assetCandidates: Array<{ url: string; type: string }> = [];
+        $('link[rel="stylesheet"][href], script[src]').each((_, el) => {
+          if (assetCandidates.length >= 4) return;
+          const raw = $(el).attr("href") || $(el).attr("src");
+          if (!raw) return;
+          try {
+            const abs = new URL(raw, finalUrl).toString();
+            if (abs.startsWith("http")) {
+              assetCandidates.push({
+                url: abs,
+                type: el.tagName === "script" ? "script" : "stylesheet",
+              });
+            }
+          } catch {
+            // ignore
+          }
+        });
+
+        const [
+          buttonsRes,
+          paymentsRes,
+          internalChecks,
+          externalChecks,
+          assetChecks,
+        ] = expectedOk
+          ? await Promise.all([
+              target.check_buttons === 1
+                ? auditButtons($, finalUrl, target, urlCache)
+                : Promise.resolve(defaultButtons),
+              target.check_payment_links === 1
+                ? auditPaymentLinks($, finalUrl, target.payment_selector, urlCache)
+                : Promise.resolve([] as PaymentLinkCheck[]),
+              Promise.all(
+                internalCandidates.map(async (item) => ({
+                  item,
+                  check: await checkUrlReachabilityCached(
+                    item.url,
+                    urlCache,
+                    4500
+                  ),
+                }))
+              ),
+              Promise.all(
+                externalCandidates.map(async (item) => ({
+                  item,
+                  check: await checkUrlReachabilityCached(
+                    item.url,
+                    urlCache,
+                    4500
+                  ),
+                }))
+              ),
+              Promise.all(
+                assetCandidates.map(async (asset) => ({
+                  asset,
+                  check: await checkUrlReachabilityCached(
+                    asset.url,
+                    urlCache,
+                    4500
+                  ),
+                }))
+              ),
+            ])
+          : [defaultButtons, [], [], [], []];
+
+        buttons = buttonsRes;
+        paymentLinks = paymentsRes;
+        timer =
+          target.check_timers === 1 && expectedOk
+            ? auditTimer($, htmlLower, target.timer_selector)
+            : defaultTimer;
+
+        for (const { asset, check } of assetChecks) {
+          if (check.statusCode && check.statusCode >= 400) {
+            failedRequests.push({ url: asset.url, status: check.statusCode });
+          }
+          if (check.durationMs > 1500) {
+            slowRequests.push({
+              url: asset.url,
+              durationMs: check.durationMs,
+              resourceType: asset.type,
+            });
+          }
+        }
+
+        const brokenInternalLinks: BrokenLinkItem[] = internalChecks
+          .filter(({ check }) => !check.ok)
+          .map(({ item, check }) => ({
+            url: item.url,
+            text: item.text,
+            status: check.statusCode,
+            error: check.error,
+          }));
+        const brokenExternalLinks: BrokenLinkItem[] = externalChecks
+          .filter(({ check }) => !check.ok)
+          .map(({ item, check }) => ({
+            url: item.url,
+            text: item.text,
+            status: check.statusCode,
+            error: check.error,
+          }));
+
+        const seoIssues: SeoIssue[] = [];
+        let seoScore = 100;
+
+        if (!title) {
+          seoScore -= 18;
+          seoIssues.push({
+            check: "Missing <title>",
+            severity: "critical",
+            message: "Page has no <title> tag or title is empty.",
+            fix: "Add a unique 50–60 character <title> inside <head>.",
+          });
+        }
+        if (!hasDescription) {
+          seoScore -= 14;
+          seoIssues.push({
+            check: "Missing Meta Description",
+            severity: "warning",
+            message: 'Missing <meta name="description"> tag.',
+            fix: "Add a concise 140–160 character meta description.",
+          });
+        }
+        if (h1Els.length === 0) {
+          seoScore -= 15;
+          seoIssues.push({
+            check: "Missing H1 Heading",
+            severity: "critical",
+            message: "No <h1> heading found on the page.",
+            fix: "Add one clear primary <h1> heading describing the page.",
+          });
+        } else if (h1Els.length > 1) {
+          seoScore -= 8;
+          seoIssues.push({
+            check: "Multiple H1 Headings",
+            severity: "warning",
+            message: `Found ${h1Els.length} <h1> headings on this page.`,
+            fix: "Keep a single primary <h1> heading and use <h2>–<h6> for subsections.",
+          });
+        }
+        if (!canonicalUrl) {
+          seoScore -= 10;
+          seoIssues.push({
+            check: "Missing Canonical URL",
+            severity: "warning",
+            message: 'Missing <link rel="canonical"> tag.',
+            fix: "Add a self-referencing canonical link tag.",
+          });
+        }
+        if (hasNoindex) {
+          seoScore -= 12;
+          seoIssues.push({
+            check: "Noindex Robots Directive",
+            severity: "warning",
+            message: `Robots meta directive contains noindex ("${robotsContent}").`,
+            fix: "Remove noindex if this page should be indexed.",
+          });
+        }
+        if (missingAltCount > 0) {
+          seoScore -= Math.min(12, missingAltCount * 2);
+          seoIssues.push({
+            check: "Missing Image Alt Text",
+            severity: "info",
+            message: `${missingAltCount} image(s) are missing alt text.`,
+            fix: "Add descriptive alt attributes to informative <img> elements.",
+          });
+        }
+        if (!hasOgTags) {
+          seoScore -= 6;
+          seoIssues.push({
+            check: "Incomplete Open Graph Tags",
+            severity: "info",
+            message: "Missing og:title or og:description metadata.",
+            fix: "Add og:title and og:description meta tags.",
+          });
+        }
+        if (!hasTwitterTags) {
+          seoScore -= 5;
+          seoIssues.push({
+            check: "Missing Twitter Card Tags",
+            severity: "info",
+            message: "No twitter:card or twitter:title metadata detected.",
+            fix: 'Add <meta name="twitter:card" content="summary_large_image">.',
+          });
+        }
+        if (brokenInternalLinks.length > 0) {
+          seoScore -= Math.min(15, brokenInternalLinks.length * 5);
+          seoIssues.push({
+            check: "Broken Internal Links",
+            severity: "critical",
+            message: `${brokenInternalLinks.length} internal link(s) failed reachability checks.`,
+            fix: "Update or remove broken internal href URLs.",
+          });
+        }
+        if (brokenExternalLinks.length > 0) {
+          seoScore -= Math.min(10, brokenExternalLinks.length * 4);
+          seoIssues.push({
+            check: "Broken External Links",
+            severity: "warning",
+            message: `${brokenExternalLinks.length} external link(s) returned errors.`,
+            fix: "Verify or replace failing external links.",
+          });
+        }
+
+        meta = {
+          title,
+          hasDescription,
+          hasNoindex,
+          redirected,
+          isHttps: isHttpsPage,
+          emptyImageSrcCount,
+          requiredTextMatched,
+          canonicalUrl,
+          h1Count: h1Els.length,
+          h1Texts,
+          missingAltCount,
+          robotsContent,
+          hasOgTags,
+          hasTwitterTags,
+          brokenInternalLinks,
+          brokenExternalLinks,
+          seoScore: Math.max(0, Math.min(100, seoScore)),
+          seoIssues,
+        };
+
+        if (buttons.sameLinkStatus === "mismatched") {
+          const details = buttons.mismatchedButtons
+            .map((m) => `"${m.name}" -> ${m.link}`)
+            .join("; ");
+          errorMessages.push(
+            `Buttons do NOT all contain the same link (${details})`
+          );
+        }
+        if (buttons.brokenHrefCount > 0) {
+          errorMessages.push(
+            `${buttons.brokenHrefCount} button destination link(s) failed`
+          );
+        }
+        if (buttons.disabled > 0) {
+          errorMessages.push(`${buttons.disabled} disabled button(s) detected`);
+        }
+        if (buttons.emptyLabel > 0) {
+          errorMessages.push(
+            `${buttons.emptyLabel} visible button(s) have empty labels`
+          );
+        }
+
+        if (timer.status === "frozen" || timer.status === "expired") {
+          errorMessages.push(timer.message);
+        } else if (timer.status === "not_found" && target.timer_selector) {
+          errorMessages.push(timer.message);
+        }
+
+        const brokenPayments = paymentLinks.filter((p) => !p.ok);
+        for (const bp of brokenPayments) {
+          errorMessages.push(
+            `Payment link "${bp.label}" failed: ${bp.error || bp.statusCode}`
+          );
+        }
       }
 
-      if (timer.status === "frozen" || timer.status === "expired") {
-        errorMessages.push(timer.message);
-      } else if (timer.status === "not_found" && target.timer_selector) {
-        errorMessages.push(timer.message);
-      }
-
-      const brokenPayments = paymentLinks.filter((p) => !p.ok);
-      for (const bp of brokenPayments) {
-        errorMessages.push(
-          `Payment link "${bp.label}" failed: ${bp.error || bp.statusCode}`
-        );
-      }
+      const loadEventMs = Date.now() - parseStart + ttfbMs;
+      const performance: PerformanceAudit = {
+        domContentLoadedMs: dclMs,
+        loadEventMs,
+        fcpMs: null,
+        lcpMs: null,
+        clsScore: null,
+        slowRequests: slowRequests.slice(0, 10),
+      };
 
       let overallStatus: "pass" | "warning" | "fail" = "pass";
       if (errorMessages.length > 0) {
@@ -1275,9 +1130,9 @@ async function crawlSingleTarget(
         status_code: statusCode,
         expected_ok: expectedOk,
         overall_status: overallStatus,
-        response_time_ms: responseTimeMs,
+        response_time_ms: ttfbMs,
         final_url: finalUrl,
-        console_errors: consoleErrors.slice(0, 15),
+        console_errors: consoleErrors,
         failed_requests: failedRequests.slice(0, 15),
         buttons,
         timer,
@@ -1287,9 +1142,10 @@ async function crawlSingleTarget(
         error_messages: errorMessages,
       };
     } catch (err) {
+      clearTimeout(timeout);
       const msg = err instanceof Error ? err.message : "Unknown crawl error";
       if (attempt < maxAttempts) {
-        await new Promise((r) => setTimeout(r, 1000 * attempt));
+        await new Promise((r) => setTimeout(r, 400 * attempt));
         continue;
       }
       return {
@@ -1303,8 +1159,8 @@ async function crawlSingleTarget(
         overall_status: "fail",
         response_time_ms: Date.now() - startMs,
         final_url: null,
-        console_errors: consoleErrors,
-        failed_requests: failedRequests,
+        console_errors: [],
+        failed_requests: [],
         buttons: {
           total: 0,
           visible: 0,
@@ -1351,12 +1207,10 @@ async function crawlSingleTarget(
           fcpMs: null,
           lcpMs: null,
           clsScore: null,
-          slowRequests: slowRequests.slice(0, 10),
+          slowRequests: [],
         },
         error_messages: [`Page failed to load: ${describeNetworkError(msg)}`],
       };
-    } finally {
-      await page.close();
     }
   }
 
@@ -1364,7 +1218,7 @@ async function crawlSingleTarget(
 }
 
 export async function runFullCrawl(
-  triggerSource = "manual_local",
+  triggerSource = "self_crawler",
   targetId?: number,
   targetIds?: number[]
 ): Promise<{
@@ -1374,6 +1228,7 @@ export async function runFullCrawl(
   failedCount: number;
   telegramSent: boolean;
   emailSent: boolean;
+  emailReason?: string;
 }> {
   const dbMode = getDbMode();
   let targets: CrawlTarget[];
@@ -1385,49 +1240,35 @@ export async function runFullCrawl(
   } else {
     targets = await listTargets(true);
   }
+
   console.log(
-    `[WebQA] DB mode: ${dbMode} | Enabled targets to crawl: ${targets.length}`
+    `[WebQA Self-Crawler] DB mode: ${dbMode} | Targets: ${targets.length} | Trigger: ${triggerSource}`
   );
-  if (dbMode === "local_json" && process.env.GITHUB_ACTIONS === "true") {
-    console.warn(
-      "[WebQA] WARNING: GitHub Actions is running in local_json mode because TURSO_DATABASE_URL / TURSO_AUTH_TOKEN secrets are not set in GitHub Repository Secrets!"
-    );
-  }
   const runId = await createCrawlRun(triggerSource, targets.length);
 
-  let browser: Browser | null = null;
   const orderedResults: Array<Omit<CrawlResultRecord, "id" | "checked_at">> =
     new Array(targets.length);
   let passedCount = 0;
   let failedCount = 0;
 
   try {
-    browser = await launchCrawlerBrowser();
-    const sharedContext = await browser.newContext({
-      userAgent:
-        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
-    });
-
     const urlCache = new Map<string, Promise<ReachabilityResult>>();
-    const concurrency = Math.min(6, Math.max(1, targets.length));
+    const concurrency = Math.min(8, Math.max(1, targets.length));
     let nextIndex = 0;
 
     const worker = async () => {
       while (true) {
         const idx = nextIndex++;
         if (idx >= targets.length) break;
-        const result = await crawlSingleTarget(
-          sharedContext,
+        orderedResults[idx] = await crawlSingleTarget(
           targets[idx],
           runId,
           urlCache
         );
-        orderedResults[idx] = result;
       }
     };
 
     await Promise.all(Array.from({ length: concurrency }, () => worker()));
-    await sharedContext.close();
 
     for (const r of orderedResults) {
       if (r.overall_status === "fail") {
@@ -1442,10 +1283,6 @@ export async function runFullCrawl(
   } catch (err) {
     await finishCrawlRun(runId, "failed", passedCount, failedCount);
     throw err;
-  } finally {
-    if (browser) {
-      await browser.close();
-    }
   }
 
   const savedResults: CrawlResultRecord[] = orderedResults.map((r) => ({
@@ -1463,10 +1300,11 @@ export async function runFullCrawl(
     });
     telegramSent = tg.sent;
   } catch (err) {
-    console.error("Telegram notification error:", err);
+    console.error("[WebQA Self-Crawler] Telegram error:", err);
   }
 
   let emailSent = false;
+  let emailReason: string | undefined;
   try {
     const mail = await sendEmailReport({
       runId,
@@ -1474,15 +1312,19 @@ export async function runFullCrawl(
       results: savedResults,
     });
     emailSent = mail.sent;
+    emailReason = mail.reason;
     if (mail.sent) {
       console.log(
-        `[WebQA] Email report sent via ${mail.provider.toUpperCase()} to ${mail.to}`
+        `[WebQA Self-Crawler] Email sent via ${mail.provider.toUpperCase()} to ${mail.to}`
       );
     } else if (mail.reason) {
-      console.warn(`[WebQA] Email skipped (${mail.provider}): ${mail.reason}`);
+      console.warn(
+        `[WebQA Self-Crawler] Email skipped (${mail.provider}): ${mail.reason}`
+      );
     }
   } catch (err) {
-    console.error("[WebQA] Email notification failed:", err);
+    emailReason = err instanceof Error ? err.message : "Email send error";
+    console.error("[WebQA Self-Crawler] Email failed:", err);
   }
 
   return {
@@ -1492,5 +1334,6 @@ export async function runFullCrawl(
     failedCount,
     telegramSent,
     emailSent,
+    emailReason,
   };
 }

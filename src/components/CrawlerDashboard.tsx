@@ -154,16 +154,17 @@ export function CrawlerDashboard({
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "Crawl failed");
 
-      if (data.mode === "github_dispatch") {
-        setBanner({ type: "success", text: data.message });
-      } else {
-        setBanner({
-          type: "success",
-          text: `Crawl Run #${data.runId} finished: ${data.passedCount} passed/warning, ${data.failedCount} failed.`,
-        });
-        await refreshData(data.runId);
-        setActiveSection("results");
-      }
+      const mailNote = data.emailSent
+        ? " Email report sent!"
+        : data.emailReason
+          ? ` (Email skipped: ${data.emailReason})`
+          : "";
+      setBanner({
+        type: "success",
+        text: `Self-Crawler Run #${data.runId} finished: ${data.passedCount} passed/warning, ${data.failedCount} failed.${mailNote}`,
+      });
+      await refreshData(data.runId);
+      setActiveSection("results");
     } catch (err) {
       setBanner({
         type: "error",

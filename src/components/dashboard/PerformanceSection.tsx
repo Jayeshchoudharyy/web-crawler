@@ -156,7 +156,7 @@ export function PerformanceSection({
             No performance data yet
           </p>
           <p className="mt-1 text-xs text-[var(--text-secondary)]">
-            Run a crawl to record Playwright navigation timing, Web Vitals, and
+            Run the self-crawler to record response timing, DOM parse timing, and
             slow requests.
           </p>
         </div>

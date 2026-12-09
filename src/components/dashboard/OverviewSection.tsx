@@ -190,7 +190,7 @@ export function OverviewSection({
     {
       label: "Avg Response Time",
       value: avgResponseMs !== null ? `${avgResponseMs} ms` : "Not Tested",
-      sub: hasCrawlData ? "Playwright navigation avg" : "Awaiting crawl",
+      sub: hasCrawlData ? "HTTP server latency avg" : "Awaiting crawl",
       delta:
         avgResponseMs !== null && prevAvgMs !== null
           ? `${avgResponseMs - prevAvgMs >= 0 ? "+" : ""}${avgResponseMs - prevAvgMs}ms vs prev`

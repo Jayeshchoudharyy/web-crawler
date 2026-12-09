@@ -5,9 +5,9 @@ import { ThemeToggle } from "@/components/ThemeToggle";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "WebQA Studio (AstroCrawler) | Website QA & Uptime Monitoring",
+  title: "WebQA Studio (AstroCrawler) | Self-Contained Website Monitor",
   description:
-    "Automated Playwright website monitoring for HTTP errors, SEO hygiene, Web Performance, button link consistency, countdown timers, and payment links.",
+    "Self-hosted Next.js TypeScript crawler for HTTP errors, SEO hygiene, response performance, button link consistency, countdown timers, and payment links.",
 };
 
 const themeInitScript = `(function(){try{var t=localStorage.getItem('webqa_theme');var d=t==='dark'||(!t&&window.matchMedia('(prefers-color-scheme: dark)').matches);if(d)document.documentElement.classList.add('dark');}catch(e){}})();`;
@@ -67,8 +67,8 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
         <main className="flex-1">{children}</main>
 
         <footer className="border-t border-[var(--border-subtle)] bg-[var(--bg-surface)] py-3.5 text-center text-xs text-[var(--text-secondary)]">
-          WebQA Studio (AstroCrawler) • Next.js + Playwright + Turso Cloud +
-          GitHub Actions (2x Daily) + SMTP / Resend
+          WebQA Studio (AstroCrawler) • Next.js Self-Crawler + Turso Cloud +
+          Vercel Cron + SMTP / Resend
         </footer>
       </body>
     </html>
