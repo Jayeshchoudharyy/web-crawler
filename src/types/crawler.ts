@@ -11,6 +11,7 @@ export interface CrawlTarget {
   timer_selector: string | null;
   check_payment_links: number;
   payment_selector: string | null;
+  required_text: string | null;
   enabled: number;
   created_at: string;
 }
@@ -27,6 +28,15 @@ export interface CreateTargetInput {
   timer_selector?: string;
   check_payment_links?: boolean;
   payment_selector?: string;
+  required_text?: string;
+}
+
+export interface SavedLinkList {
+  id: number;
+  name: string;
+  description: string | null;
+  links_json: CreateTargetInput[];
+  created_at: string;
 }
 
 export interface ButtonIssue {
@@ -71,6 +81,16 @@ export interface PaymentLinkCheck {
   error: string | null;
 }
 
+export interface PageMetaAudit {
+  title: string | null;
+  hasDescription: boolean;
+  hasNoindex: boolean;
+  redirected: boolean;
+  isHttps: boolean;
+  emptyImageSrcCount: number;
+  requiredTextMatched: boolean | null;
+}
+
 export interface CrawlResultRecord {
   id: number;
   run_id: number;
@@ -88,6 +108,7 @@ export interface CrawlResultRecord {
   buttons: ButtonAudit;
   timer: TimerAudit;
   payment_links: PaymentLinkCheck[];
+  meta: PageMetaAudit;
   error_messages: string[];
   checked_at: string;
 }

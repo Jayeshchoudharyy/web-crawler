@@ -48,6 +48,7 @@ export async function POST(request: Request) {
       timer_selector: body.timer_selector,
       check_payment_links: body.check_payment_links ?? true,
       payment_selector: body.payment_selector,
+      required_text: body.required_text,
     });
 
     return NextResponse.json({ id }, { status: 201 });

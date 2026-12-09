@@ -5,6 +5,8 @@ import type {
   CrawlResultRecord,
   CrawlRunRecord,
   CrawlTarget,
+  CreateTargetInput,
+  SavedLinkList,
 } from "@/types/crawler";
 
 interface CrawlerDashboardProps {
@@ -12,6 +14,7 @@ interface CrawlerDashboardProps {
   initialRuns: CrawlRunRecord[];
   initialActiveRun: CrawlRunRecord | null;
   initialResults: CrawlResultRecord[];
+  initialSavedLists: SavedLinkList[];
   initialAlertEmail: string;
   initialError?: string | null;
   isVercelWithoutTurso?: boolean;
@@ -20,11 +23,15 @@ interface CrawlerDashboardProps {
   telegramConfigured: boolean;
 }
 
+type DashboardTab = "overview" | "links" | "automation";
+type ResultFilter = "all" | "fail" | "pass" | "warning";
+
 export function CrawlerDashboard({
   initialTargets,
   initialRuns,
   initialActiveRun,
   initialResults,
+  initialSavedLists,
   initialAlertEmail,
   initialError = null,
   isVercelWithoutTurso = false,
@@ -32,12 +39,23 @@ export function CrawlerDashboard({
   dbMode,
   telegramConfigured,
 }: CrawlerDashboardProps) {
+  const [activeTab, setActiveTab] = useState<DashboardTab>("overview");
   const [targets, setTargets] = useState<CrawlTarget[]>(initialTargets);
   const [runs, setRuns] = useState<CrawlRunRecord[]>(initialRuns);
   const [activeRun, setActiveRun] = useState<CrawlRunRecord | null>(
     initialActiveRun
   );
   const [results, setResults] = useState<CrawlResultRecord[]>(initialResults);
+  const [savedLists, setSavedLists] =
+    useState<SavedLinkList[]>(initialSavedLists);
+
+  // Filters & search
+  const [resultFilter, setResultFilter] = useState<ResultFilter>("all");
+  const [resultSearch, setResultSearch] = useState("");
+  const [targetSearch, setTargetSearch] = useState("");
+  const [expandedButtonsMap, setExpandedButtonsMap] = useState<
+    Record<string, boolean>
+  >({});
 
   // Email settings & preview state
   const [alertEmail, setAlertEmail] = useState(initialAlertEmail);
@@ -48,9 +66,10 @@ export function CrawlerDashboard({
     html: string;
   } | null>(null);
 
-  // Add Links Mode: "bulk" (Multiple Links Adding Section) or "single"
+  // Add Links Form State
   const [addMode, setAddMode] = useState<"bulk" | "single">("bulk");
   const [bulkLinks, setBulkLinks] = useState("");
+  const [saveFileName, setSaveFileName] = useState("");
   const [name, setName] = useState("");
   const [url, setUrl] = useState("");
   const [expectedStatuses, setExpectedStatuses] = useState("200,201");
@@ -62,9 +81,15 @@ export function CrawlerDashboard({
   const [timerSelector, setTimerSelector] = useState("");
   const [checkPaymentLinks, setCheckPaymentLinks] = useState(true);
   const [paymentSelector, setPaymentSelector] = useState("");
+  const [requiredText, setRequiredText] = useState("");
+
+  // Edit Target Inline State
+  const [editingTarget, setEditingTarget] = useState<CrawlTarget | null>(null);
 
   const [crawling, setCrawling] = useState(false);
+  const [crawlingTargetId, setCrawlingTargetId] = useState<number | null>(null);
   const [savingTarget, setSavingTarget] = useState(false);
+  const [savingList, setSavingList] = useState(false);
   const [banner, setBanner] = useState<{
     type: "success" | "error";
     text: string;
@@ -79,17 +104,65 @@ export function CrawlerDashboard({
         : null
   );
 
-  const detectedBulkCount = useMemo(() => {
-    return bulkLinks
+  const parsedBulkPreview = useMemo(() => {
+    const lines = bulkLinks
       .split(/\r?\n/)
       .map((l) => l.trim())
-      .filter(Boolean).length;
-  }, [bulkLinks]);
+      .filter(Boolean);
+
+    const parsed: CreateTargetInput[] = [];
+    for (const line of lines) {
+      let label = "";
+      let candidate = line;
+      if (line.includes("|")) {
+        const parts = line.split("|");
+        label = parts[0]?.trim() || "";
+        candidate = parts.slice(1).join("|").trim();
+      }
+      try {
+        const u = new URL(candidate);
+        if (u.protocol === "http:" || u.protocol === "https:") {
+          parsed.push({
+            name:
+              label ||
+              `${u.hostname}${u.pathname === "/" ? "" : u.pathname.slice(0, 40)}`,
+            url: u.toString(),
+            expected_statuses: expectedStatuses,
+            check_buttons: checkButtons,
+            check_same_button_link: checkSameButtonLink,
+            expected_button_link: expectedButtonLink,
+            button_selector: buttonSelector,
+            check_timers: checkTimers,
+            timer_selector: timerSelector,
+            check_payment_links: checkPaymentLinks,
+            payment_selector: paymentSelector,
+            required_text: requiredText,
+          });
+        }
+      } catch {
+        // ignore invalid preview lines
+      }
+    }
+    return { totalLines: lines.length, validItems: parsed };
+  }, [
+    bulkLinks,
+    expectedStatuses,
+    checkButtons,
+    checkSameButtonLink,
+    expectedButtonLink,
+    buttonSelector,
+    checkTimers,
+    timerSelector,
+    checkPaymentLinks,
+    paymentSelector,
+    requiredText,
+  ]);
 
   const refreshData = async (runId?: number) => {
-    const [targetsRes, runsRes] = await Promise.all([
+    const [targetsRes, runsRes, listsRes] = await Promise.all([
       fetch("/api/targets"),
       fetch(runId ? `/api/runs?runId=${runId}` : "/api/runs"),
+      fetch("/api/lists"),
     ]);
     if (targetsRes.ok) {
       const tData = await targetsRes.json();
@@ -101,13 +174,26 @@ export function CrawlerDashboard({
       setActiveRun(rData.activeRun);
       setResults(rData.results);
     }
+    if (listsRes.ok) {
+      const lData = await listsRes.json();
+      setSavedLists(lData.lists);
+    }
   };
 
-  const handleRunCrawl = async () => {
-    setCrawling(true);
+  const handleRunCrawl = async (targetId?: number) => {
+    if (targetId) {
+      setCrawlingTargetId(targetId);
+    } else {
+      setCrawling(true);
+    }
     setBanner(null);
+
     try {
-      const res = await fetch("/api/crawl", { method: "POST" });
+      const res = await fetch("/api/crawl", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(targetId ? { targetId } : {}),
+      });
       const data = await res.json();
       if (!res.ok) {
         throw new Error(data.error || "Crawl failed");
@@ -121,6 +207,7 @@ export function CrawlerDashboard({
           text: `Crawl Run #${data.runId} finished: ${data.passedCount} passed/warning, ${data.failedCount} failed.`,
         });
         await refreshData(data.runId);
+        setActiveTab("overview");
       }
     } catch (err) {
       setBanner({
@@ -129,7 +216,246 @@ export function CrawlerDashboard({
       });
     } finally {
       setCrawling(false);
+      setCrawlingTargetId(null);
     }
+  };
+
+  const handleImportFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const text = await file.text();
+
+    if (file.name.endsWith(".json")) {
+      try {
+        const parsed = JSON.parse(text) as Array<
+          { name?: string; url?: string } | string
+        >;
+        if (Array.isArray(parsed)) {
+          const lines = parsed
+            .map((item) =>
+              typeof item === "string"
+                ? item
+                : item.url
+                  ? item.name
+                    ? `${item.name} | ${item.url}`
+                    : item.url
+                  : ""
+            )
+            .filter(Boolean);
+          setBulkLinks(lines.join("\n"));
+          setAddMode("bulk");
+          setSaveFileName(file.name.replace(/\.(json|txt|csv)$/i, ""));
+          setBanner({
+            type: "success",
+            text: `Loaded ${lines.length} link(s) from ${file.name}.`,
+          });
+          e.target.value = "";
+          return;
+        }
+      } catch {
+        // fall through to line parser
+      }
+    }
+
+    // Parse .txt or .csv lines
+    const cleanedLines = text
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .filter((line) => line && !line.toLowerCase().startsWith("name,url"))
+      .map((line) => {
+        if (line.includes(",") && !line.includes("|")) {
+          const [col1, col2] = line.split(",").map((s) => s.trim());
+          if (col2?.startsWith("http")) return `${col1} | ${col2}`;
+          if (col1?.startsWith("http")) return col1;
+        }
+        return line;
+      });
+
+    setBulkLinks(cleanedLines.join("\n"));
+    setAddMode("bulk");
+    setSaveFileName(file.name.replace(/\.(json|txt|csv)$/i, ""));
+    setBanner({
+      type: "success",
+      text: `Imported ${cleanedLines.length} line(s) from ${file.name}.`,
+    });
+    e.target.value = "";
+  };
+
+  const handleSaveAsFileCollection = async () => {
+    const linksToSave =
+      parsedBulkPreview.validItems.length > 0
+        ? parsedBulkPreview.validItems
+        : targets.map((t) => ({
+            name: t.name,
+            url: t.url,
+            expected_statuses: t.expected_statuses,
+            check_buttons: t.check_buttons === 1,
+            check_same_button_link: t.check_same_button_link === 1,
+            expected_button_link: t.expected_button_link || undefined,
+            button_selector: t.button_selector || undefined,
+            check_timers: t.check_timers === 1,
+            timer_selector: t.timer_selector || undefined,
+            check_payment_links: t.check_payment_links === 1,
+            payment_selector: t.payment_selector || undefined,
+            required_text: t.required_text || undefined,
+          }));
+
+    if (linksToSave.length === 0) {
+      setBanner({
+        type: "error",
+        text: "Paste links or have at least 1 active target before saving a link file.",
+      });
+      return;
+    }
+
+    const listName =
+      saveFileName.trim() ||
+      `Saved Links (${new Date().toLocaleDateString()})`;
+
+    setSavingList(true);
+    setBanner(null);
+    try {
+      const res = await fetch("/api/lists", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          name: listName,
+          description: `${linksToSave.length} webpage links`,
+          links: linksToSave,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Failed to save link file");
+      setSaveFileName("");
+      setBanner({
+        type: "success",
+        text: `Saved "${listName}" (${linksToSave.length} links) for future reuse!`,
+      });
+      await refreshData(activeRun?.id);
+    } catch (err) {
+      setBanner({
+        type: "error",
+        text: err instanceof Error ? err.message : "Failed to save list",
+      });
+    } finally {
+      setSavingList(false);
+    }
+  };
+
+  const handleLoadSavedList = async (list: SavedLinkList) => {
+    const rawLines = list.links_json
+      .map((l) => `${l.name} | ${l.url}`)
+      .join("\n");
+    setBulkLinks(rawLines);
+    setAddMode("bulk");
+
+    const res = await fetch("/api/targets/bulk", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ rawLinks: rawLines }),
+    });
+    const data = await res.json();
+    if (res.ok) {
+      setBanner({
+        type: "success",
+        text: `Loaded "${list.name}" (${data.insertedCount} link(s) added to active monitor).`,
+      });
+      await refreshData(activeRun?.id);
+    }
+  };
+
+  const handleDeleteSavedList = async (id: number) => {
+    await fetch(`/api/lists?id=${id}`, { method: "DELETE" });
+    await refreshData(activeRun?.id);
+  };
+
+  const downloadFile = (
+    filename: string,
+    content: string,
+    mime = "text/plain"
+  ) => {
+    const blob = new Blob([content], { type: mime });
+    const blobUrl = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = blobUrl;
+    a.download = filename;
+    a.click();
+    URL.revokeObjectURL(blobUrl);
+  };
+
+  const handleDownloadTargetsFile = (format: "txt" | "json") => {
+    const source =
+      parsedBulkPreview.validItems.length > 0
+        ? parsedBulkPreview.validItems
+        : targets;
+
+    if (format === "json") {
+      downloadFile(
+        "webqa-links-backup.json",
+        JSON.stringify(source, null, 2),
+        "application/json"
+      );
+      return;
+    }
+
+    const txt = source.map((item) => `${item.name} | ${item.url}`).join("\n");
+    downloadFile("webqa-links.txt", txt, "text/plain");
+  };
+
+  const handleExportResults = (format: "csv" | "json") => {
+    if (results.length === 0) return;
+
+    if (format === "json") {
+      downloadFile(
+        `webqa-run-${activeRun?.id ?? "latest"}.json`,
+        JSON.stringify(results, null, 2),
+        "application/json"
+      );
+      return;
+    }
+
+    const escapeCsv = (val: unknown) =>
+      `"${String(val ?? "").replace(/"/g, '""')}"`;
+
+    const headers = [
+      "Target Name",
+      "URL",
+      "Overall Status",
+      "Page Loaded",
+      "HTTP Status",
+      "Load Time (ms)",
+      "Same Button Link Status",
+      "Matched Link",
+      "Mismatched Buttons",
+      "Timer Status",
+      "Payment Links Checked",
+      "Errors",
+    ];
+
+    const rows = results.map((r) => [
+      r.target_name,
+      r.url,
+      r.overall_status,
+      r.page_loaded ? "Yes" : "No",
+      r.status_code ?? "ERR",
+      r.response_time_ms,
+      r.buttons.sameLinkStatus,
+      r.buttons.matchedLink ?? "",
+      r.buttons.mismatchedButtons.map((m) => `${m.name}: ${m.link}`).join("; "),
+      r.timer.status,
+      r.payment_links.length,
+      r.error_messages.join(" | "),
+    ]);
+
+    const csv = [headers, ...rows]
+      .map((row) => row.map(escapeCsv).join(","))
+      .join("\n");
+
+    downloadFile(
+      `webqa-run-${activeRun?.id ?? "latest"}.csv`,
+      csv,
+      "text/csv"
+    );
   };
 
   const handleSaveEmail = async (e: React.FormEvent) => {
@@ -222,6 +548,7 @@ export function CrawlerDashboard({
             timer_selector: timerSelector,
             check_payment_links: checkPaymentLinks,
             payment_selector: paymentSelector,
+            required_text: requiredText,
           }),
         });
         const data = await res.json();
@@ -253,6 +580,7 @@ export function CrawlerDashboard({
             timer_selector: timerSelector,
             check_payment_links: checkPaymentLinks,
             payment_selector: paymentSelector,
+            required_text: requiredText,
           }),
         });
         const data = await res.json();
@@ -268,6 +596,7 @@ export function CrawlerDashboard({
       setButtonSelector("");
       setTimerSelector("");
       setPaymentSelector("");
+      setRequiredText("");
       await refreshData(activeRun?.id);
     } catch (err) {
       setBanner({
@@ -277,6 +606,32 @@ export function CrawlerDashboard({
     } finally {
       setSavingTarget(false);
     }
+  };
+
+  const handleSaveEditTarget = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingTarget) return;
+    await fetch(`/api/targets/${editingTarget.id}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        name: editingTarget.name,
+        url: editingTarget.url,
+        expected_statuses: editingTarget.expected_statuses,
+        check_buttons: editingTarget.check_buttons === 1,
+        check_same_button_link: editingTarget.check_same_button_link === 1,
+        expected_button_link: editingTarget.expected_button_link || "",
+        button_selector: editingTarget.button_selector || "",
+        check_timers: editingTarget.check_timers === 1,
+        timer_selector: editingTarget.timer_selector || "",
+        check_payment_links: editingTarget.check_payment_links === 1,
+        payment_selector: editingTarget.payment_selector || "",
+        required_text: editingTarget.required_text || "",
+      }),
+    });
+    setEditingTarget(null);
+    setBanner({ type: "success", text: "Updated target configuration." });
+    await refreshData(activeRun?.id);
   };
 
   const handleToggleTarget = async (target: CrawlTarget) => {
@@ -293,7 +648,48 @@ export function CrawlerDashboard({
     await refreshData(activeRun?.id);
   };
 
-  const httpErrorsCount = results.filter((r) => !r.expected_ok).length;
+  const filteredResults = useMemo(() => {
+    return results.filter((r) => {
+      if (resultFilter !== "all" && r.overall_status !== resultFilter) {
+        return false;
+      }
+      if (resultSearch.trim()) {
+        const q = resultSearch.trim().toLowerCase();
+        return (
+          r.target_name.toLowerCase().includes(q) ||
+          r.url.toLowerCase().includes(q) ||
+          String(r.status_code ?? "").includes(q)
+        );
+      }
+      return true;
+    });
+  }, [results, resultFilter, resultSearch]);
+
+  const filteredTargets = useMemo(() => {
+    if (!targetSearch.trim()) return targets;
+    const q = targetSearch.trim().toLowerCase();
+    return targets.filter(
+      (t) =>
+        t.name.toLowerCase().includes(q) || t.url.toLowerCase().includes(q)
+    );
+  }, [targets, targetSearch]);
+
+  const passRate =
+    results.length > 0
+      ? Math.round(
+          (results.filter((r) => r.overall_status !== "fail").length /
+            results.length) *
+            100
+        )
+      : 100;
+
+  const avgResponseMs =
+    results.length > 0
+      ? Math.round(
+          results.reduce((s, r) => s + r.response_time_ms, 0) / results.length
+        )
+      : 0;
+
   const mismatchedButtonsCount = results.filter(
     (r) => r.buttons.sameLinkStatus === "mismatched"
   ).length;
@@ -303,184 +699,189 @@ export function CrawlerDashboard({
   );
 
   return (
-    <div className="mx-auto max-w-6xl space-y-8 px-4 py-10 sm:px-6">
-      {/* Top Bar */}
-      <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-        <div>
-          <div className="flex flex-wrap items-center gap-2">
-            <span
-              className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ${
-                dbMode === "turso"
-                  ? "bg-emerald-100 text-emerald-800"
-                  : "bg-slate-200 text-slate-700"
-              }`}
-            >
-              DB: {dbMode === "turso" ? "Turso Cloud" : "Local JSON Store"}
-            </span>
-            <span
-              className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ${
-                emailProvider !== "none"
-                  ? "bg-emerald-100 text-emerald-800"
-                  : "bg-amber-100 text-amber-800"
-              }`}
-            >
-              Email:{" "}
-              {emailProvider === "smtp"
-                ? "SMTP Ready"
-                : emailProvider === "resend"
-                  ? "Resend Ready"
-                  : "Set SMTP/Resend in .env.local"}
-            </span>
-            <span
-              className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ${
-                telegramConfigured
-                  ? "bg-sky-100 text-sky-800"
-                  : "bg-slate-200 text-slate-700"
-              }`}
-            >
-              Telegram: {telegramConfigured ? "Ready" : "Optional"}
-            </span>
+    <div className="mx-auto max-w-7xl space-y-6 px-4 py-8 sm:px-6">
+      {/* Hero Header Bar */}
+      <div className="rounded-3xl border border-slate-200 bg-white p-6 shadow-xs">
+        <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
+          <div>
+            <div className="flex flex-wrap items-center gap-2">
+              <span
+                className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs font-semibold ${
+                  dbMode === "turso"
+                    ? "bg-emerald-50 text-emerald-800 ring-1 ring-emerald-200"
+                    : "bg-slate-100 text-slate-700"
+                }`}
+              >
+                <span
+                  className={`h-1.5 w-1.5 rounded-full ${
+                    dbMode === "turso" ? "bg-emerald-500" : "bg-slate-400"
+                  }`}
+                />
+                DB: {dbMode === "turso" ? "Turso Cloud" : "Local JSON"}
+              </span>
+              <span
+                className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ${
+                  emailProvider !== "none"
+                    ? "bg-emerald-50 text-emerald-800 ring-1 ring-emerald-200"
+                    : "bg-amber-50 text-amber-800 ring-1 ring-amber-200"
+                }`}
+              >
+                Email:{" "}
+                {emailProvider === "smtp"
+                  ? "SMTP Ready"
+                  : emailProvider === "resend"
+                    ? "Resend Ready"
+                    : "Configure Email"}
+              </span>
+              <span className="rounded-full bg-indigo-50 px-2.5 py-0.5 text-xs font-semibold text-indigo-800 ring-1 ring-indigo-200">
+                Schedule: 2x Daily (09:53 AM & PM IST)
+              </span>
+              {telegramConfigured && (
+                <span className="rounded-full bg-sky-50 px-2.5 py-0.5 text-xs font-semibold text-sky-800 ring-1 ring-sky-200">
+                  Telegram Active
+                </span>
+              )}
+            </div>
+
+            <h1 className="mt-3 text-2xl font-bold tracking-tight text-slate-900 sm:text-3xl">
+              WebQA Crawler & Monitoring Studio
+            </h1>
+            <p className="mt-1 text-sm text-slate-600">
+              Monitor page loading & HTTP errors, button link consistency,
+              countdown timers, SEO tags, and payment links.
+            </p>
           </div>
-          <h1 className="mt-2 text-3xl font-bold tracking-tight text-slate-900">
-            Webpage QA, Button-Link & Email Monitor
-          </h1>
-          <p className="mt-1 text-sm text-slate-600">
-            Verifies page loading (200/201/404/505), whether all buttons share
-            the same link, timers, and payment links — and emails the full
-            report twice daily.
-          </p>
+
+          <div className="flex flex-wrap items-center gap-2.5">
+            <button
+              type="button"
+              onClick={() => refreshData(activeRun?.id)}
+              className="rounded-full border border-slate-300 bg-white px-4 py-2.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
+            >
+              Refresh
+            </button>
+            <button
+              type="button"
+              onClick={() => handleRunCrawl()}
+              disabled={crawling}
+              className="inline-flex items-center gap-2 rounded-full bg-gradient-to-r from-slate-900 to-indigo-800 px-6 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:opacity-95 disabled:opacity-60 cursor-pointer"
+            >
+              {crawling && (
+                <span className="h-2 w-2 animate-ping rounded-full bg-emerald-400" />
+              )}
+              {crawling ? "Crawling Pages..." : "Run Crawl Now"}
+            </button>
+          </div>
         </div>
 
-        <button
-          type="button"
-          onClick={handleRunCrawl}
-          disabled={crawling}
-          className="inline-flex shrink-0 items-center justify-center rounded-full bg-slate-900 px-6 py-3 text-sm font-semibold text-white shadow-sm transition hover:bg-slate-800 disabled:bg-slate-400 cursor-pointer"
-        >
-          {crawling ? "Running Playwright Checks..." : "Run Crawl Now"}
-        </button>
+        {/* Navigation Tabs */}
+        <div className="mt-6 flex flex-wrap gap-2 border-t border-slate-100 pt-4">
+          {[
+            {
+              id: "overview" as const,
+              label: `Overview & Results (${results.length})`,
+            },
+            {
+              id: "links" as const,
+              label: `Manage Links & Saved Files (${targets.length})`,
+            },
+            {
+              id: "automation" as const,
+              label: "Email Reports & Automation",
+            },
+          ].map((tab) => (
+            <button
+              key={tab.id}
+              type="button"
+              onClick={() => setActiveTab(tab.id)}
+              className={`rounded-full px-4 py-2 text-xs font-semibold transition cursor-pointer ${
+                activeTab === tab.id
+                  ? "bg-slate-900 text-white shadow-xs"
+                  : "bg-slate-100 text-slate-700 hover:bg-slate-200"
+              }`}
+            >
+              {tab.label}
+            </button>
+          ))}
+        </div>
       </div>
 
       {banner && (
         <div
-          className={`rounded-2xl border px-4 py-3 text-sm ${
+          className={`flex items-center justify-between gap-4 rounded-2xl border px-4 py-3 text-sm ${
             banner.type === "success"
               ? "border-emerald-200 bg-emerald-50 text-emerald-900"
               : "border-rose-200 bg-rose-50 text-rose-900"
           }`}
         >
-          {banner.text}
-        </div>
-      )}
-
-      {/* Email Report Settings Bar */}
-      <form
-        onSubmit={handleSaveEmail}
-        className="flex flex-col gap-3 rounded-2xl border border-slate-200 bg-white p-5 md:flex-row md:items-end md:justify-between"
-      >
-        <div className="flex-1">
-          <label className="mb-1 block text-xs font-semibold text-slate-700">
-            Email Report Recipient (Full Crawl Details + Matched / Mismatched
-            Button Links)
-          </label>
-          <div className="flex flex-wrap gap-2">
-            <input
-              type="email"
-              value={alertEmail}
-              onChange={(e) => setAlertEmail(e.target.value)}
-              placeholder="you@gmail.com"
-              className="w-full max-w-sm rounded-xl border border-slate-300 px-3.5 py-2 text-sm focus:border-slate-900 focus:outline-none"
-            />
-            <button
-              type="submit"
-              disabled={savingEmail}
-              className="rounded-xl bg-slate-900 px-4 py-2 text-xs font-semibold text-white hover:bg-slate-800 cursor-pointer"
-            >
-              {savingEmail ? "Saving..." : "Save Email"}
-            </button>
-          </div>
-        </div>
-
-        <div className="flex flex-wrap gap-2">
+          <span>{banner.text}</span>
           <button
             type="button"
-            disabled={sendingEmail || !activeRun}
-            onClick={() => handlePreviewOrSendEmail(true)}
-            className="rounded-xl border border-slate-300 bg-white px-4 py-2 text-xs font-semibold text-slate-800 hover:bg-slate-50 disabled:opacity-50 cursor-pointer"
+            onClick={() => setBanner(null)}
+            className="text-xs font-semibold opacity-70 hover:opacity-100 cursor-pointer"
           >
-            Preview Email Report
+            Dismiss
           </button>
-          <button
-            type="button"
-            disabled={sendingEmail || !activeRun}
-            onClick={() => handlePreviewOrSendEmail(false)}
-            className="rounded-xl bg-emerald-600 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-50 cursor-pointer"
-          >
-            {sendingEmail ? "Sending..." : "Send Last Report Now"}
-          </button>
-        </div>
-      </form>
-
-      {/* Email Preview Panel */}
-      {emailPreview && (
-        <div className="rounded-2xl border border-slate-300 bg-white p-5 shadow-sm">
-          <div className="mb-3 flex items-center justify-between border-b border-slate-200 pb-3">
-            <div>
-              <p className="text-xs font-semibold uppercase tracking-wider text-slate-500">
-                Email Preview
-              </p>
-              <p className="text-sm font-bold text-slate-900">
-                Subject: {emailPreview.subject}
-              </p>
-            </div>
-            <button
-              type="button"
-              onClick={() => setEmailPreview(null)}
-              className="rounded-lg border border-slate-200 px-3 py-1 text-xs font-semibold text-slate-600 hover:bg-slate-100 cursor-pointer"
-            >
-              Close Preview
-            </button>
-          </div>
-          <div
-            className="max-h-[480px] overflow-y-auto rounded-xl border border-slate-100"
-            dangerouslySetInnerHTML={{ __html: emailPreview.html }}
-          />
         </div>
       )}
 
       {/* KPI Cards */}
-      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-        <div className="rounded-2xl border border-slate-200 bg-white p-5">
-          <p className="text-xs font-semibold uppercase tracking-wider text-slate-500">
-            Monitored Pages
+      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-5">
+        <div className="rounded-2xl border border-slate-200 bg-white p-4">
+          <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+            Monitored Links
           </p>
-          <p className="mt-2 text-3xl font-bold text-slate-900">
+          <p className="mt-1.5 text-2xl font-bold text-slate-900">
             {targets.filter((t) => t.enabled === 1).length}
-            <span className="ml-1.5 text-sm font-normal text-slate-500">
-              / {targets.length} total
+            <span className="ml-1 text-xs font-normal text-slate-500">
+              / {targets.length} active
             </span>
           </p>
         </div>
 
-        <div className="rounded-2xl border border-slate-200 bg-white p-5">
-          <p className="text-xs font-semibold uppercase tracking-wider text-slate-500">
-            Page Load / HTTP Errors
+        <div className="rounded-2xl border border-slate-200 bg-white p-4">
+          <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+            Pass Rate (Last Run)
           </p>
-          <p
-            className={`mt-2 text-3xl font-bold ${
-              httpErrorsCount > 0 ? "text-rose-600" : "text-emerald-600"
-            }`}
-          >
-            {httpErrorsCount}
+          <div className="mt-1.5 flex items-baseline justify-between">
+            <p
+              className={`text-2xl font-bold ${
+                passRate === 100 ? "text-emerald-600" : "text-amber-600"
+              }`}
+            >
+              {passRate}%
+            </p>
+            <span className="text-xs text-slate-500">
+              {results.filter((r) => r.overall_status !== "fail").length}/
+              {results.length}
+            </span>
+          </div>
+          <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-slate-100">
+            <div
+              className={`h-full rounded-full ${
+                passRate === 100 ? "bg-emerald-500" : "bg-amber-500"
+              }`}
+              style={{ width: `${passRate}%` }}
+            />
+          </div>
+        </div>
+
+        <div className="rounded-2xl border border-slate-200 bg-white p-4">
+          <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+            Avg Response Speed
+          </p>
+          <p className="mt-1.5 text-2xl font-bold text-slate-900">
+            {avgResponseMs}
+            <span className="ml-1 text-xs font-normal text-slate-500">ms</span>
           </p>
         </div>
 
-        <div className="rounded-2xl border border-slate-200 bg-white p-5">
-          <p className="text-xs font-semibold uppercase tracking-wider text-slate-500">
-            Mismatched Button Links
+        <div className="rounded-2xl border border-slate-200 bg-white p-4">
+          <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+            Mismatched Buttons
           </p>
           <p
-            className={`mt-2 text-3xl font-bold ${
+            className={`mt-1.5 text-2xl font-bold ${
               mismatchedButtonsCount > 0 ? "text-rose-600" : "text-emerald-600"
             }`}
           >
@@ -488,12 +889,12 @@ export function CrawlerDashboard({
           </p>
         </div>
 
-        <div className="rounded-2xl border border-slate-200 bg-white p-5">
-          <p className="text-xs font-semibold uppercase tracking-wider text-slate-500">
-            Broken / Expired Payments
+        <div className="rounded-2xl border border-slate-200 bg-white p-4">
+          <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+            Broken Payments
           </p>
           <p
-            className={`mt-2 text-3xl font-bold ${
+            className={`mt-1.5 text-2xl font-bold ${
               brokenPaymentsCount > 0 ? "text-rose-600" : "text-emerald-600"
             }`}
           >
@@ -502,479 +903,1040 @@ export function CrawlerDashboard({
         </div>
       </div>
 
-      {/* Multiple Links Adding Section + Targets List */}
-      <div className="grid gap-6 lg:grid-cols-12">
-        <form
-          onSubmit={handleAddTargets}
-          className="space-y-4 rounded-2xl border border-slate-200 bg-white p-6 lg:col-span-5"
-        >
-          <div className="flex items-center justify-between">
-            <h2 className="text-lg font-bold text-slate-900">
-              Add Webpage Links
-            </h2>
-            <div className="inline-flex rounded-lg bg-slate-100 p-0.5 text-xs font-semibold">
+      {/* =================================================================== */}
+      {/* TAB 1: OVERVIEW & CRAWL RESULTS                                     */}
+      {/* =================================================================== */}
+      {activeTab === "overview" && (
+        <section className="space-y-4 rounded-3xl border border-slate-200 bg-white p-6 shadow-xs">
+          {/* Controls Row */}
+          <div className="flex flex-col gap-4 border-b border-slate-200 pb-4 lg:flex-row lg:items-center lg:justify-between">
+            <div>
+              <h2 className="text-lg font-bold text-slate-900">
+                Crawl Inspection Report
+              </h2>
+              {activeRun ? (
+                <p className="text-xs text-slate-500">
+                  Run #{activeRun.id} • Trigger: {activeRun.trigger_source} •{" "}
+                  {activeRun.started_at}
+                </p>
+              ) : (
+                <p className="text-xs text-slate-500">
+                  No crawls yet. Click &quot;Run Crawl Now&quot; to inspect all
+                  links.
+                </p>
+              )}
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              {runs.length > 0 && (
+                <select
+                  value={activeRun?.id || ""}
+                  onChange={(e) => refreshData(Number(e.target.value))}
+                  className="rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-800"
+                >
+                  {runs.map((r) => (
+                    <option key={r.id} value={r.id}>
+                      Run #{r.id} ({r.trigger_source}) — {r.failed_count} failed
+                    </option>
+                  ))}
+                </select>
+              )}
+
               <button
                 type="button"
-                onClick={() => setAddMode("bulk")}
-                className={`rounded-md px-2.5 py-1 cursor-pointer ${
-                  addMode === "bulk"
-                    ? "bg-white text-slate-900 shadow-xs"
-                    : "text-slate-600"
-                }`}
+                disabled={results.length === 0}
+                onClick={() => handleExportResults("csv")}
+                className="rounded-xl border border-slate-300 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-40 cursor-pointer"
               >
-                Multiple Links
+                Export CSV
               </button>
               <button
                 type="button"
-                onClick={() => setAddMode("single")}
-                className={`rounded-md px-2.5 py-1 cursor-pointer ${
-                  addMode === "single"
-                    ? "bg-white text-slate-900 shadow-xs"
-                    : "text-slate-600"
-                }`}
+                disabled={results.length === 0}
+                onClick={() => handleExportResults("json")}
+                className="rounded-xl border border-slate-300 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-40 cursor-pointer"
               >
-                Single Link
+                Export JSON
               </button>
             </div>
           </div>
 
-          {addMode === "bulk" ? (
-            <div>
-              <div className="mb-1 flex items-center justify-between">
-                <label className="text-xs font-semibold text-slate-700">
-                  Paste Multiple Webpage Links (one per line) *
-                </label>
-                <span className="text-[11px] font-medium text-slate-500">
-                  {detectedBulkCount} line(s)
-                </span>
-              </div>
-              <textarea
-                required
-                rows={5}
-                value={bulkLinks}
-                onChange={(e) => setBulkLinks(e.target.value)}
-                placeholder={`https://yoursite.com/offer-1\nhttps://yoursite.com/offer-2\nLanding Page 3 | https://yoursite.com/offer-3`}
-                className="w-full rounded-xl border border-slate-300 px-3 py-2 font-mono text-xs leading-relaxed focus:border-slate-900 focus:outline-none"
-              />
-              <p className="mt-1 text-[11px] text-slate-500">
-                Tip: Paste plain URLs or use <code>Page Name | URL</code> per
-                line.
-              </p>
+          {/* Search + Status Filters */}
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+            <div className="flex flex-wrap gap-1.5">
+              {(
+                [
+                  { id: "all", label: `All (${results.length})` },
+                  {
+                    id: "fail",
+                    label: `Failed (${results.filter((r) => r.overall_status === "fail").length})`,
+                  },
+                  {
+                    id: "pass",
+                    label: `Passed (${results.filter((r) => r.overall_status === "pass").length})`,
+                  },
+                  {
+                    id: "warning",
+                    label: `Warnings (${results.filter((r) => r.overall_status === "warning").length})`,
+                  },
+                ] as const
+              ).map((f) => (
+                <button
+                  key={f.id}
+                  type="button"
+                  onClick={() => setResultFilter(f.id)}
+                  className={`rounded-full px-3 py-1 text-xs font-semibold transition cursor-pointer ${
+                    resultFilter === f.id
+                      ? "bg-slate-900 text-white"
+                      : "bg-slate-100 text-slate-700 hover:bg-slate-200"
+                  }`}
+                >
+                  {f.label}
+                </button>
+              ))}
             </div>
-          ) : (
-            <>
-              <div>
-                <label className="mb-1 block text-xs font-semibold text-slate-700">
-                  Label / Page Name *
-                </label>
-                <input
-                  required
-                  type="text"
-                  value={name}
-                  onChange={(e) => setName(e.target.value)}
-                  placeholder="Pricing Checkout Page"
-                  className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm focus:border-slate-900 focus:outline-none"
-                />
-              </div>
 
-              <div>
-                <label className="mb-1 block text-xs font-semibold text-slate-700">
-                  Full URL *
-                </label>
-                <input
-                  required
-                  type="url"
-                  value={url}
-                  onChange={(e) => setUrl(e.target.value)}
-                  placeholder="https://yoursite.com/offer"
-                  className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm focus:border-slate-900 focus:outline-none"
-                />
-              </div>
-            </>
-          )}
-
-          <div>
-            <label className="mb-1 block text-xs font-semibold text-slate-700">
-              Expected HTTP Codes (comma-separated)
-            </label>
             <input
-              type="text"
-              value={expectedStatuses}
-              onChange={(e) => setExpectedStatuses(e.target.value)}
-              placeholder="200,201"
-              className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm focus:border-slate-900 focus:outline-none"
+              type="search"
+              value={resultSearch}
+              onChange={(e) => setResultSearch(e.target.value)}
+              placeholder="Filter results by URL, title, or HTTP code..."
+              className="w-full rounded-xl border border-slate-300 px-3.5 py-1.5 text-xs focus:border-slate-900 focus:outline-none sm:w-72"
             />
           </div>
 
-          <div className="space-y-2 pt-1 text-xs">
-            <label className="flex items-center gap-2 font-medium text-slate-800">
-              <input
-                type="checkbox"
-                checked={checkButtons}
-                onChange={(e) => setCheckButtons(e.target.checked)}
-              />
-              Audit buttons (disabled, empty labels, broken hrefs)
-            </label>
+          {/* Result Cards */}
+          {filteredResults.length === 0 ? (
+            <div className="rounded-2xl border border-dashed border-slate-300 p-10 text-center text-sm text-slate-500">
+              No matching crawl results found.
+            </div>
+          ) : (
+            <div className="space-y-4">
+              {filteredResults.map((r) => {
+                const rowKey = `${r.run_id}-${r.target_id}-${r.url}`;
+                const expandedBtns = Boolean(expandedButtonsMap[rowKey]);
 
-            {checkButtons && (
-              <div className="ml-5 space-y-2 border-l-2 border-slate-200 pl-3">
-                <label className="flex items-center gap-2 font-medium text-slate-800">
+                return (
+                  <div
+                    key={rowKey}
+                    className={`rounded-2xl border p-5 ${
+                      r.overall_status === "fail"
+                        ? "border-rose-200 bg-rose-50/35"
+                        : r.overall_status === "warning"
+                          ? "border-amber-200 bg-amber-50/35"
+                          : "border-emerald-200 bg-emerald-50/25"
+                    }`}
+                  >
+                    <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+                      <div>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span
+                            className={`rounded-full px-2.5 py-0.5 text-xs font-bold uppercase ${
+                              r.overall_status === "fail"
+                                ? "bg-rose-600 text-white"
+                                : r.overall_status === "warning"
+                                  ? "bg-amber-500 text-slate-950"
+                                  : "bg-emerald-600 text-white"
+                            }`}
+                          >
+                            {r.overall_status}
+                          </span>
+                          <span
+                            className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ${
+                              r.page_loaded
+                                ? "bg-emerald-100 text-emerald-800"
+                                : "bg-rose-100 text-rose-800"
+                            }`}
+                          >
+                            {r.page_loaded ? "Page Loaded" : "Failed to Load"}
+                          </span>
+                          <span
+                            className={`rounded-full px-2.5 py-0.5 text-xs font-mono font-semibold ${
+                              r.expected_ok
+                                ? "bg-white text-slate-800 ring-1 ring-slate-200"
+                                : "bg-rose-100 text-rose-800"
+                            }`}
+                          >
+                            HTTP {r.status_code ?? "ERR"}
+                          </span>
+                          <span className="text-xs text-slate-500">
+                            {r.response_time_ms} ms
+                          </span>
+                          {r.meta?.redirected && (
+                            <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-medium text-amber-800">
+                              Redirected
+                            </span>
+                          )}
+                          {r.meta?.hasNoindex && (
+                            <span className="rounded-full bg-rose-100 px-2 py-0.5 text-[11px] font-medium text-rose-800">
+                              NOINDEX
+                            </span>
+                          )}
+                        </div>
+                        <h3 className="mt-2 text-base font-bold text-slate-900">
+                          {r.target_name}
+                        </h3>
+                        <a
+                          href={r.url}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="text-xs text-indigo-700 hover:underline"
+                        >
+                          {r.url}
+                        </a>
+                        {r.meta?.title && (
+                          <p className="mt-0.5 text-[11px] text-slate-500">
+                            Title: {r.meta.title}
+                          </p>
+                        )}
+                      </div>
+
+                      <button
+                        type="button"
+                        disabled={crawlingTargetId === r.target_id}
+                        onClick={() => handleRunCrawl(r.target_id)}
+                        className="shrink-0 rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50 cursor-pointer"
+                      >
+                        {crawlingTargetId === r.target_id
+                          ? "Testing..."
+                          : "Re-test Page"}
+                      </button>
+                    </div>
+
+                    {r.error_messages.length > 0 && (
+                      <ul className="mt-3 space-y-1 rounded-xl border border-rose-200 bg-white p-3 text-xs text-rose-800">
+                        {r.error_messages.map((msg, idx) => (
+                          <li key={idx}>• {msg}</li>
+                        ))}
+                      </ul>
+                    )}
+
+                    {/* 4 Diagnostic Boxes */}
+                    <div className="mt-4 grid gap-3 md:grid-cols-2 lg:grid-cols-4">
+                      {/* Buttons Box */}
+                      <div className="rounded-xl border border-slate-200 bg-white p-3.5 text-xs">
+                        <div className="flex items-center justify-between">
+                          <p className="font-bold text-slate-900">
+                            Button Same-Link
+                          </p>
+                          {r.buttons.buttonsFound.length > 0 && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setExpandedButtonsMap((prev) => ({
+                                  ...prev,
+                                  [rowKey]: !expandedBtns,
+                                }))
+                              }
+                              className="text-[11px] font-semibold text-indigo-700 hover:underline cursor-pointer"
+                            >
+                              {expandedBtns
+                                ? "Hide list"
+                                : `View (${r.buttons.buttonsFound.length})`}
+                            </button>
+                          )}
+                        </div>
+                        <p className="mt-1 text-slate-600">
+                          Visible: {r.buttons.visible} • Disabled:{" "}
+                          {r.buttons.disabled}
+                        </p>
+
+                        {r.buttons.sameLinkStatus === "all_matched" && (
+                          <div className="mt-2 rounded-lg bg-emerald-50 p-2 text-emerald-800">
+                            <p className="font-semibold">All buttons match</p>
+                            <p className="mt-0.5 break-all font-mono text-[11px]">
+                              {r.buttons.matchedLink}
+                            </p>
+                          </div>
+                        )}
+
+                        {r.buttons.sameLinkStatus === "mismatched" && (
+                          <div className="mt-2 rounded-lg bg-rose-50 p-2 text-rose-800">
+                            <p className="font-semibold">Mismatched Links:</p>
+                            <ul className="mt-1 space-y-1">
+                              {r.buttons.mismatchedButtons.map((mb, idx) => (
+                                <li key={idx} className="break-all">
+                                  • <strong>{mb.name}</strong> →{" "}
+                                  <code>{mb.link}</code>
+                                </li>
+                              ))}
+                            </ul>
+                          </div>
+                        )}
+
+                        {expandedBtns && (
+                          <ul className="mt-2 max-h-40 space-y-1 overflow-y-auto border-t border-slate-100 pt-2 text-[11px] text-slate-600">
+                            {r.buttons.buttonsFound.map((b, idx) => (
+                              <li key={idx} className="break-all">
+                                <strong>{b.name}</strong>: <code>{b.link}</code>
+                              </li>
+                            ))}
+                          </ul>
+                        )}
+                      </div>
+
+                      {/* Timer Box */}
+                      <div className="rounded-xl border border-slate-200 bg-white p-3.5 text-xs">
+                        <p className="font-bold text-slate-900">Timer Check</p>
+                        <p className="mt-1 text-slate-600">
+                          Status:{" "}
+                          <strong className="uppercase">
+                            {r.timer.status}
+                          </strong>
+                        </p>
+                        <p className="mt-1 text-slate-600">{r.timer.message}</p>
+                        {r.timer.initialText && (
+                          <p className="mt-1 font-mono text-[11px] text-slate-500">
+                            {r.timer.initialText} → {r.timer.afterText}
+                          </p>
+                        )}
+                      </div>
+
+                      {/* Payment Links Box */}
+                      <div className="rounded-xl border border-slate-200 bg-white p-3.5 text-xs">
+                        <p className="font-bold text-slate-900">
+                          Payment Links ({r.payment_links.length})
+                        </p>
+                        {r.payment_links.length === 0 ? (
+                          <p className="mt-1 text-slate-500">None detected</p>
+                        ) : (
+                          <ul className="mt-1.5 space-y-1.5">
+                            {r.payment_links.map((p, idx) => (
+                              <li
+                                key={idx}
+                                className={
+                                  p.ok ? "text-emerald-700" : "text-rose-700"
+                                }
+                              >
+                                <strong>{p.label}</strong> (
+                                {p.statusCode ?? "ERR"}) —{" "}
+                                {p.ok ? "Healthy" : p.error}
+                              </li>
+                            ))}
+                          </ul>
+                        )}
+                      </div>
+
+                      {/* SEO & Content Box */}
+                      <div className="rounded-xl border border-slate-200 bg-white p-3.5 text-xs">
+                        <p className="font-bold text-slate-900">
+                          SEO, SSL & Content
+                        </p>
+                        <ul className="mt-1.5 space-y-1 text-slate-600">
+                          <li>
+                            HTTPS:{" "}
+                            <strong
+                              className={
+                                r.meta?.isHttps
+                                  ? "text-emerald-700"
+                                  : "text-rose-700"
+                              }
+                            >
+                              {r.meta?.isHttps ? "Secure" : "Not HTTPS"}
+                            </strong>
+                          </li>
+                          <li>
+                            Meta Description:{" "}
+                            {r.meta?.hasDescription ? "Present" : "Missing"}
+                          </li>
+                          <li>
+                            Empty &lt;img&gt; src:{" "}
+                            {r.meta?.emptyImageSrcCount ?? 0}
+                          </li>
+                          {r.meta?.requiredTextMatched !== null && (
+                            <li>
+                              Keyword Match:{" "}
+                              <strong
+                                className={
+                                  r.meta?.requiredTextMatched
+                                    ? "text-emerald-700"
+                                    : "text-rose-700"
+                                }
+                              >
+                                {r.meta?.requiredTextMatched
+                                  ? "Found"
+                                  : "Missing"}
+                              </strong>
+                            </li>
+                          )}
+                        </ul>
+                      </div>
+                    </div>
+
+                    {(r.console_errors.length > 0 ||
+                      r.failed_requests.length > 0) && (
+                      <div className="mt-3 rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900">
+                        <p className="font-semibold">
+                          Runtime Console / Subrequest Warnings
+                        </p>
+                        {r.console_errors.map((ce, i) => (
+                          <p key={i} className="mt-0.5 truncate">
+                            Console: {ce}
+                          </p>
+                        ))}
+                        {r.failed_requests.map((fr, i) => (
+                          <p key={i} className="mt-0.5 truncate">
+                            HTTP {fr.status}: {fr.url}
+                          </p>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </section>
+      )}
+
+      {/* =================================================================== */}
+      {/* TAB 2: MANAGE LINKS & SAVED LINK FILES                              */}
+      {/* =================================================================== */}
+      {activeTab === "links" && (
+        <div className="grid gap-6 lg:grid-cols-12">
+          {/* Left: Add Links + File Import / Save */}
+          <form
+            onSubmit={handleAddTargets}
+            className="space-y-4 rounded-3xl border border-slate-200 bg-white p-6 shadow-xs lg:col-span-5"
+          >
+            <div className="flex items-center justify-between">
+              <h2 className="text-lg font-bold text-slate-900">
+                Add & Save Webpage Links
+              </h2>
+              <div className="inline-flex rounded-lg bg-slate-100 p-0.5 text-xs font-semibold">
+                <button
+                  type="button"
+                  onClick={() => setAddMode("bulk")}
+                  className={`rounded-md px-2.5 py-1 cursor-pointer ${
+                    addMode === "bulk"
+                      ? "bg-white text-slate-900 shadow-xs"
+                      : "text-slate-600"
+                  }`}
+                >
+                  Multiple Links
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setAddMode("single")}
+                  className={`rounded-md px-2.5 py-1 cursor-pointer ${
+                    addMode === "single"
+                      ? "bg-white text-slate-900 shadow-xs"
+                      : "text-slate-600"
+                  }`}
+                >
+                  Single Link
+                </button>
+              </div>
+            </div>
+
+            {/* File Import Bar */}
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-dashed border-slate-300 bg-slate-50 px-3.5 py-2.5 text-xs">
+              <span className="font-medium text-slate-700">
+                Load from <code>.txt</code> / <code>.csv</code> /{" "}
+                <code>.json</code> file:
+              </span>
+              <label className="cursor-pointer rounded-lg bg-white px-3 py-1.5 font-semibold text-slate-800 ring-1 ring-slate-300 hover:bg-slate-100">
+                Choose File
+                <input
+                  type="file"
+                  accept=".txt,.csv,.json"
+                  onChange={handleImportFile}
+                  className="hidden"
+                />
+              </label>
+            </div>
+
+            {addMode === "bulk" ? (
+              <div>
+                <div className="mb-1 flex items-center justify-between">
+                  <label className="text-xs font-semibold text-slate-700">
+                    Paste Multiple URLs (one per line) *
+                  </label>
+                  <span className="text-[11px] font-medium text-emerald-700">
+                    {parsedBulkPreview.validItems.length} valid /{" "}
+                    {parsedBulkPreview.totalLines} lines
+                  </span>
+                </div>
+                <textarea
+                  required
+                  rows={5}
+                  value={bulkLinks}
+                  onChange={(e) => setBulkLinks(e.target.value)}
+                  placeholder={`https://yoursite.com/offer-1\nhttps://yoursite.com/offer-2\nCheckout 3 | https://yoursite.com/offer-3`}
+                  className="w-full rounded-xl border border-slate-300 px-3 py-2 font-mono text-xs leading-relaxed focus:border-slate-900 focus:outline-none"
+                />
+              </div>
+            ) : (
+              <>
+                <div>
+                  <label className="mb-1 block text-xs font-semibold text-slate-700">
+                    Page Name *
+                  </label>
                   <input
-                    type="checkbox"
-                    checked={checkSameButtonLink}
-                    onChange={(e) => setCheckSameButtonLink(e.target.checked)}
+                    required
+                    type="text"
+                    value={name}
+                    onChange={(e) => setName(e.target.value)}
+                    placeholder="Pricing Checkout Page"
+                    className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm focus:border-slate-900 focus:outline-none"
                   />
-                  Verify all buttons on page contain the SAME link
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-semibold text-slate-700">
+                    Full URL *
+                  </label>
+                  <input
+                    required
+                    type="url"
+                    value={url}
+                    onChange={(e) => setUrl(e.target.value)}
+                    placeholder="https://yoursite.com/offer"
+                    className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm focus:border-slate-900 focus:outline-none"
+                  />
+                </div>
+              </>
+            )}
+
+            <div className="grid gap-3 sm:grid-cols-2">
+              <div>
+                <label className="mb-1 block text-xs font-semibold text-slate-700">
+                  Expected HTTP Codes
                 </label>
                 <input
                   type="text"
-                  value={expectedButtonLink}
-                  onChange={(e) => setExpectedButtonLink(e.target.value)}
-                  placeholder="Optional expected link (blank = auto-match all buttons)"
-                  className="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs focus:border-slate-900 focus:outline-none"
+                  value={expectedStatuses}
+                  onChange={(e) => setExpectedStatuses(e.target.value)}
+                  placeholder="200,201"
+                  className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs focus:border-slate-900 focus:outline-none"
                 />
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-semibold text-slate-700">
+                  Required Keyword (optional)
+                </label>
                 <input
                   type="text"
-                  value={buttonSelector}
-                  onChange={(e) => setButtonSelector(e.target.value)}
-                  placeholder="Optional button CSS selector (e.g. .cta-btn)"
-                  className="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs focus:border-slate-900 focus:outline-none"
+                  value={requiredText}
+                  onChange={(e) => setRequiredText(e.target.value)}
+                  placeholder="e.g. Buy Now"
+                  className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs focus:border-slate-900 focus:outline-none"
                 />
               </div>
-            )}
+            </div>
 
-            <label className="flex items-center gap-2 font-medium text-slate-800">
-              <input
-                type="checkbox"
-                checked={checkTimers}
-                onChange={(e) => setCheckTimers(e.target.checked)}
-              />
-              Check countdown timer (verify ticking vs frozen/expired)
-            </label>
-            {checkTimers && (
-              <input
-                type="text"
-                value={timerSelector}
-                onChange={(e) => setTimerSelector(e.target.value)}
-                placeholder="Optional timer CSS selector (e.g. .countdown)"
-                className="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs focus:border-slate-900 focus:outline-none"
-              />
-            )}
+            <div className="space-y-2 pt-1 text-xs">
+              <label className="flex items-center gap-2 font-medium text-slate-800">
+                <input
+                  type="checkbox"
+                  checked={checkButtons}
+                  onChange={(e) => setCheckButtons(e.target.checked)}
+                />
+                Audit buttons (disabled, empty labels, broken hrefs)
+              </label>
 
-            <label className="flex items-center gap-2 font-medium text-slate-800">
-              <input
-                type="checkbox"
-                checked={checkPaymentLinks}
-                onChange={(e) => setCheckPaymentLinks(e.target.checked)}
-              />
-              Check payment links (HTTPS, 404/505, expired session)
-            </label>
-            {checkPaymentLinks && (
-              <input
-                type="text"
-                value={paymentSelector}
-                onChange={(e) => setPaymentSelector(e.target.value)}
-                placeholder="Optional payment button CSS selector"
-                className="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs focus:border-slate-900 focus:outline-none"
-              />
-            )}
-          </div>
-
-          <button
-            type="submit"
-            disabled={savingTarget}
-            className="w-full rounded-full bg-slate-900 px-5 py-2.5 text-sm font-semibold text-white hover:bg-slate-800 disabled:bg-slate-400 cursor-pointer"
-          >
-            {savingTarget
-              ? "Adding..."
-              : addMode === "bulk"
-                ? `Add ${detectedBulkCount || ""} Webpage Link(s)`
-                : "Add Target"}
-          </button>
-        </form>
-
-        {/* Monitored Targets List */}
-        <div className="rounded-2xl border border-slate-200 bg-white p-6 lg:col-span-7">
-          <h2 className="text-lg font-bold text-slate-900">
-            Monitored Targets ({targets.length})
-          </h2>
-          <p className="mt-1 text-xs text-slate-500">
-            All enabled links are crawled automatically twice daily and emailed
-            to your inbox.
-          </p>
-
-          <div className="mt-4 max-h-[470px] divide-y divide-slate-100 overflow-y-auto pr-1">
-            {targets.map((t) => (
-              <div
-                key={t.id}
-                className="flex flex-col gap-3 py-3.5 sm:flex-row sm:items-center sm:justify-between"
-              >
-                <div className="min-w-0">
-                  <div className="flex items-center gap-2">
-                    <span
-                      className={`h-2 w-2 shrink-0 rounded-full ${
-                        t.enabled === 1 ? "bg-emerald-500" : "bg-slate-300"
-                      }`}
+              {checkButtons && (
+                <div className="ml-5 space-y-2 border-l-2 border-slate-200 pl-3">
+                  <label className="flex items-center gap-2 font-medium text-slate-800">
+                    <input
+                      type="checkbox"
+                      checked={checkSameButtonLink}
+                      onChange={(e) =>
+                        setCheckSameButtonLink(e.target.checked)
+                      }
                     />
-                    <p className="truncate text-sm font-semibold text-slate-900">
-                      {t.name}
-                    </p>
-                  </div>
-                  <p className="truncate text-xs text-slate-500">{t.url}</p>
-                  <div className="mt-1.5 flex flex-wrap gap-1.5 text-[11px] text-slate-600">
-                    <span className="rounded bg-slate-100 px-2 py-0.5">
-                      Expect: {t.expected_statuses}
-                    </span>
-                    {t.check_same_button_link === 1 && (
-                      <span className="rounded bg-indigo-50 px-2 py-0.5 text-indigo-700">
-                        Same Button Link
-                      </span>
-                    )}
-                    {t.check_timers === 1 && (
-                      <span className="rounded bg-slate-100 px-2 py-0.5">
-                        Timer
-                      </span>
-                    )}
-                    {t.check_payment_links === 1 && (
-                      <span className="rounded bg-slate-100 px-2 py-0.5">
-                        Payments
-                      </span>
-                    )}
-                  </div>
+                    Verify all buttons contain the SAME link
+                  </label>
+                  <input
+                    type="text"
+                    value={expectedButtonLink}
+                    onChange={(e) => setExpectedButtonLink(e.target.value)}
+                    placeholder="Optional expected link (blank = auto-match)"
+                    className="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs focus:border-slate-900 focus:outline-none"
+                  />
+                  <input
+                    type="text"
+                    value={buttonSelector}
+                    onChange={(e) => setButtonSelector(e.target.value)}
+                    placeholder="Optional button CSS selector (e.g. .cta-btn)"
+                    className="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs focus:border-slate-900 focus:outline-none"
+                  />
                 </div>
-
-                <div className="flex shrink-0 items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => handleToggleTarget(t)}
-                    className="rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 cursor-pointer"
-                  >
-                    {t.enabled === 1 ? "Pause" : "Enable"}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => handleDeleteTarget(t.id)}
-                    className="rounded-lg border border-rose-200 px-3 py-1.5 text-xs font-medium text-rose-700 hover:bg-rose-50 cursor-pointer"
-                  >
-                    Delete
-                  </button>
-                </div>
-              </div>
-            ))}
-          </div>
-        </div>
-      </div>
-
-      {/* Crawl Results */}
-      <section className="rounded-2xl border border-slate-200 bg-white p-6">
-        <div className="flex flex-col gap-3 border-b border-slate-200 pb-4 sm:flex-row sm:items-center sm:justify-between">
-          <div>
-            <h2 className="text-lg font-bold text-slate-900">
-              Crawl Inspection Report
-            </h2>
-            {activeRun ? (
-              <p className="text-xs text-slate-500">
-                Run #{activeRun.id} • Trigger: {activeRun.trigger_source} •{" "}
-                {activeRun.started_at}
-              </p>
-            ) : (
-              <p className="text-xs text-slate-500">
-                No crawls yet. Click &quot;Run Crawl Now&quot; to inspect all
-                enabled targets.
-              </p>
-            )}
-          </div>
-
-          {runs.length > 0 && (
-            <select
-              value={activeRun?.id || ""}
-              onChange={(e) => refreshData(Number(e.target.value))}
-              className="rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-medium text-slate-800"
-            >
-              {runs.map((r) => (
-                <option key={r.id} value={r.id}>
-                  Run #{r.id} ({r.trigger_source}) — {r.failed_count} failed
-                </option>
-              ))}
-            </select>
-          )}
-        </div>
-
-        <div className="mt-5 space-y-4">
-          {results.map((r) => (
-            <div
-              key={`${r.run_id}-${r.target_id}-${r.url}`}
-              className={`rounded-2xl border p-5 ${
-                r.overall_status === "fail"
-                  ? "border-rose-200 bg-rose-50/40"
-                  : r.overall_status === "warning"
-                    ? "border-amber-200 bg-amber-50/40"
-                    : "border-emerald-200 bg-emerald-50/30"
-              }`}
-            >
-              <div className="flex flex-wrap items-start justify-between gap-3">
-                <div>
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span
-                      className={`rounded-full px-2.5 py-0.5 text-xs font-bold uppercase ${
-                        r.overall_status === "fail"
-                          ? "bg-rose-600 text-white"
-                          : r.overall_status === "warning"
-                            ? "bg-amber-500 text-slate-950"
-                            : "bg-emerald-600 text-white"
-                      }`}
-                    >
-                      {r.overall_status}
-                    </span>
-                    <span
-                      className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ${
-                        r.page_loaded
-                          ? "bg-emerald-100 text-emerald-800"
-                          : "bg-rose-100 text-rose-800"
-                      }`}
-                    >
-                      {r.page_loaded ? "Page Loaded" : "Page Failed to Load"}
-                    </span>
-                    <span
-                      className={`rounded-full px-2.5 py-0.5 text-xs font-mono font-semibold ${
-                        r.expected_ok
-                          ? "bg-white text-slate-800 ring-1 ring-slate-200"
-                          : "bg-rose-100 text-rose-800"
-                      }`}
-                    >
-                      HTTP {r.status_code ?? "ERR"}
-                    </span>
-                    <span className="text-xs text-slate-500">
-                      {r.response_time_ms} ms
-                    </span>
-                  </div>
-                  <h3 className="mt-2 text-base font-bold text-slate-900">
-                    {r.target_name}
-                  </h3>
-                  <p className="text-xs text-slate-600">{r.url}</p>
-                </div>
-              </div>
-
-              {/* Error List */}
-              {r.error_messages.length > 0 && (
-                <ul className="mt-3 space-y-1 rounded-xl border border-rose-200 bg-white p-3 text-xs text-rose-800">
-                  {r.error_messages.map((msg, idx) => (
-                    <li key={idx}>• {msg}</li>
-                  ))}
-                </ul>
               )}
 
-              {/* Detailed Breakdown */}
-              <div className="mt-4 grid gap-3 md:grid-cols-3">
-                {/* Buttons Same-Link Box */}
-                <div className="rounded-xl border border-slate-200 bg-white p-3.5 text-xs">
-                  <p className="font-bold text-slate-900">
-                    Button Same-Link Audit
-                  </p>
-                  <p className="mt-1 text-slate-600">
-                    Visible Buttons: {r.buttons.visible} • Disabled:{" "}
-                    {r.buttons.disabled}
-                  </p>
+              <label className="flex items-center gap-2 font-medium text-slate-800">
+                <input
+                  type="checkbox"
+                  checked={checkTimers}
+                  onChange={(e) => setCheckTimers(e.target.checked)}
+                />
+                Check countdown timer (ticking vs frozen/expired)
+              </label>
+              {checkTimers && (
+                <input
+                  type="text"
+                  value={timerSelector}
+                  onChange={(e) => setTimerSelector(e.target.value)}
+                  placeholder="Optional timer CSS selector (e.g. .countdown)"
+                  className="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs focus:border-slate-900 focus:outline-none"
+                />
+              )}
 
-                  {r.buttons.sameLinkStatus === "all_matched" && (
-                    <div className="mt-2 rounded-lg bg-emerald-50 p-2 text-emerald-800">
-                      <p className="font-semibold">
-                        All buttons contain the SAME link
-                      </p>
-                      <p className="mt-0.5 break-all font-mono text-[11px]">
-                        Matched Link: {r.buttons.matchedLink}
-                      </p>
-                    </div>
-                  )}
+              <label className="flex items-center gap-2 font-medium text-slate-800">
+                <input
+                  type="checkbox"
+                  checked={checkPaymentLinks}
+                  onChange={(e) => setCheckPaymentLinks(e.target.checked)}
+                />
+                Check payment links (HTTPS, 404/505, expired session)
+              </label>
+              {checkPaymentLinks && (
+                <input
+                  type="text"
+                  value={paymentSelector}
+                  onChange={(e) => setPaymentSelector(e.target.value)}
+                  placeholder="Optional payment button CSS selector"
+                  className="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs focus:border-slate-900 focus:outline-none"
+                />
+              )}
+            </div>
 
-                  {r.buttons.sameLinkStatus === "mismatched" && (
-                    <div className="mt-2 rounded-lg bg-rose-50 p-2 text-rose-800">
-                      <p className="font-semibold">
-                        Mismatched Button Links Found:
-                      </p>
-                      {r.buttons.matchedLink && (
-                        <p className="mt-0.5 break-all font-mono text-[11px] text-slate-700">
-                          Reference: {r.buttons.matchedLink}
-                        </p>
-                      )}
-                      <ul className="mt-1 space-y-1">
-                        {r.buttons.mismatchedButtons.map((mb, idx) => (
-                          <li key={idx} className="break-all">
-                            • <strong>{mb.name}</strong> →{" "}
-                            <code>{mb.link}</code>
-                          </li>
-                        ))}
-                      </ul>
-                    </div>
-                  )}
-                </div>
+            <button
+              type="submit"
+              disabled={savingTarget}
+              className="w-full rounded-full bg-slate-900 px-5 py-2.5 text-sm font-semibold text-white hover:bg-slate-800 disabled:bg-slate-400 cursor-pointer"
+            >
+              {savingTarget
+                ? "Adding..."
+                : addMode === "bulk"
+                  ? `Add ${parsedBulkPreview.validItems.length || ""} Link(s) to Active Monitor`
+                  : "Add Single Target"}
+            </button>
 
-                {/* Timer Box */}
-                <div className="rounded-xl border border-slate-200 bg-white p-3.5 text-xs">
-                  <p className="font-bold text-slate-900">Timer Check</p>
-                  <p className="mt-1 text-slate-600">
-                    Status:{" "}
-                    <strong className="uppercase">{r.timer.status}</strong>
-                  </p>
-                  <p className="mt-1 text-slate-600">{r.timer.message}</p>
-                  {r.timer.initialText && (
-                    <p className="mt-1 font-mono text-[11px] text-slate-500">
-                      {r.timer.initialText} → {r.timer.afterText}
-                    </p>
-                  )}
-                </div>
-
-                {/* Payment Links Box */}
-                <div className="rounded-xl border border-slate-200 bg-white p-3.5 text-xs">
-                  <p className="font-bold text-slate-900">
-                    Payment Links ({r.payment_links.length})
-                  </p>
-                  {r.payment_links.length === 0 ? (
-                    <p className="mt-1 text-slate-500">
-                      No payment links detected
-                    </p>
-                  ) : (
-                    <ul className="mt-1.5 space-y-1.5">
-                      {r.payment_links.map((p, idx) => (
-                        <li
-                          key={idx}
-                          className={
-                            p.ok ? "text-emerald-700" : "text-rose-700"
-                          }
-                        >
-                          <strong>{p.label}</strong> (
-                          {p.statusCode ?? "ERR"}) —{" "}
-                          {p.ok ? "Healthy" : p.error}
-                        </li>
-                      ))}
-                    </ul>
-                  )}
-                </div>
+            {/* Save as Reusable File Box */}
+            <div className="space-y-2 rounded-2xl border border-slate-200 bg-slate-50 p-4">
+              <p className="text-xs font-bold text-slate-900">
+                Save Links as File for Later Reuse
+              </p>
+              <div className="flex gap-2">
+                <input
+                  type="text"
+                  value={saveFileName}
+                  onChange={(e) => setSaveFileName(e.target.value)}
+                  placeholder="File name (e.g. Main Funnel)"
+                  className="flex-1 rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs focus:border-slate-900 focus:outline-none"
+                />
+                <button
+                  type="button"
+                  disabled={savingList}
+                  onClick={handleSaveAsFileCollection}
+                  className="rounded-xl bg-indigo-600 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-indigo-700 disabled:opacity-50 cursor-pointer"
+                >
+                  {savingList ? "Saving..." : "Save to Cloud"}
+                </button>
               </div>
+              <div className="flex flex-wrap gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => handleDownloadTargetsFile("txt")}
+                  className="rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-100 cursor-pointer"
+                >
+                  Download .TXT File
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleDownloadTargetsFile("json")}
+                  className="rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-100 cursor-pointer"
+                >
+                  Download .JSON File
+                </button>
+              </div>
+            </div>
+          </form>
 
-              {/* Console / Network Subrequest Errors */}
-              {(r.console_errors.length > 0 ||
-                r.failed_requests.length > 0) && (
-                <div className="mt-3 rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900">
-                  <p className="font-semibold">
-                    Runtime Console / Subrequest Warnings
-                  </p>
-                  {r.console_errors.map((ce, i) => (
-                    <p key={i} className="mt-0.5 truncate">
-                      Console: {ce}
-                    </p>
-                  ))}
-                  {r.failed_requests.map((fr, i) => (
-                    <p key={i} className="mt-0.5 truncate">
-                      HTTP {fr.status}: {fr.url}
-                    </p>
+          {/* Right: Saved Files + Active Targets */}
+          <div className="space-y-6 lg:col-span-7">
+            {/* Saved Link Files */}
+            <div className="rounded-3xl border border-slate-200 bg-white p-6 shadow-xs">
+              <h2 className="text-lg font-bold text-slate-900">
+                Saved Link Files ({savedLists.length})
+              </h2>
+              <p className="mt-1 text-xs text-slate-500">
+                Load any saved file into your active monitor with one click.
+              </p>
+
+              {savedLists.length === 0 ? (
+                <p className="mt-4 rounded-xl border border-dashed border-slate-200 p-4 text-center text-xs text-slate-500">
+                  No saved link files yet. Paste links or click &quot;Save to
+                  Cloud&quot; on the left to store a reusable link file.
+                </p>
+              ) : (
+                <div className="mt-4 divide-y divide-slate-100">
+                  {savedLists.map((list) => (
+                    <div
+                      key={list.id}
+                      className="flex flex-wrap items-center justify-between gap-3 py-3"
+                    >
+                      <div>
+                        <p className="text-sm font-semibold text-slate-900">
+                          {list.name}
+                        </p>
+                        <p className="text-xs text-slate-500">
+                          {list.links_json.length} link(s) • Saved{" "}
+                          {new Date(list.created_at).toLocaleDateString()}
+                        </p>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => handleLoadSavedList(list)}
+                          className="rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white hover:bg-slate-800 cursor-pointer"
+                        >
+                          Load Links
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            downloadFile(
+                              `${list.name.toLowerCase().replace(/\s+/g, "-")}.json`,
+                              JSON.stringify(list.links_json, null, 2),
+                              "application/json"
+                            )
+                          }
+                          className="rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 cursor-pointer"
+                        >
+                          Download
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteSavedList(list.id)}
+                          className="rounded-lg border border-rose-200 px-3 py-1.5 text-xs font-medium text-rose-700 hover:bg-rose-50 cursor-pointer"
+                        >
+                          Delete
+                        </button>
+                      </div>
+                    </div>
                   ))}
                 </div>
               )}
             </div>
-          ))}
+
+            {/* Active Targets List */}
+            <div className="rounded-3xl border border-slate-200 bg-white p-6 shadow-xs">
+              <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                <div>
+                  <h2 className="text-lg font-bold text-slate-900">
+                    Active Monitored Targets ({targets.length})
+                  </h2>
+                  <p className="text-xs text-slate-500">
+                    Edit rules, re-test individual pages, pause, or delete.
+                  </p>
+                </div>
+                <input
+                  type="search"
+                  value={targetSearch}
+                  onChange={(e) => setTargetSearch(e.target.value)}
+                  placeholder="Search targets..."
+                  className="rounded-xl border border-slate-300 px-3 py-1.5 text-xs focus:border-slate-900 focus:outline-none sm:w-56"
+                />
+              </div>
+
+              {/* Inline Edit Panel */}
+              {editingTarget && (
+                <form
+                  onSubmit={handleSaveEditTarget}
+                  className="mt-4 space-y-3 rounded-2xl border border-indigo-200 bg-indigo-50/50 p-4 text-xs"
+                >
+                  <div className="flex items-center justify-between">
+                    <p className="font-bold text-slate-900">
+                      Editing: {editingTarget.name}
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => setEditingTarget(null)}
+                      className="text-slate-500 hover:text-slate-900 cursor-pointer"
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                  <div className="grid gap-2 sm:grid-cols-2">
+                    <input
+                      required
+                      type="text"
+                      value={editingTarget.name}
+                      onChange={(e) =>
+                        setEditingTarget({
+                          ...editingTarget,
+                          name: e.target.value,
+                        })
+                      }
+                      placeholder="Name"
+                      className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5"
+                    />
+                    <input
+                      required
+                      type="url"
+                      value={editingTarget.url}
+                      onChange={(e) =>
+                        setEditingTarget({
+                          ...editingTarget,
+                          url: e.target.value,
+                        })
+                      }
+                      placeholder="URL"
+                      className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5"
+                    />
+                    <input
+                      type="text"
+                      value={editingTarget.expected_statuses}
+                      onChange={(e) =>
+                        setEditingTarget({
+                          ...editingTarget,
+                          expected_statuses: e.target.value,
+                        })
+                      }
+                      placeholder="Expected HTTP codes (200,201)"
+                      className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5"
+                    />
+                    <input
+                      type="text"
+                      value={editingTarget.required_text || ""}
+                      onChange={(e) =>
+                        setEditingTarget({
+                          ...editingTarget,
+                          required_text: e.target.value,
+                        })
+                      }
+                      placeholder="Required keyword (optional)"
+                      className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5"
+                    />
+                    <input
+                      type="text"
+                      value={editingTarget.expected_button_link || ""}
+                      onChange={(e) =>
+                        setEditingTarget({
+                          ...editingTarget,
+                          expected_button_link: e.target.value,
+                        })
+                      }
+                      placeholder="Expected button link (optional)"
+                      className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5"
+                    />
+                    <input
+                      type="text"
+                      value={editingTarget.timer_selector || ""}
+                      onChange={(e) =>
+                        setEditingTarget({
+                          ...editingTarget,
+                          timer_selector: e.target.value,
+                        })
+                      }
+                      placeholder="Timer selector (optional)"
+                      className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5"
+                    />
+                  </div>
+                  <button
+                    type="submit"
+                    className="rounded-lg bg-slate-900 px-4 py-1.5 font-semibold text-white hover:bg-slate-800 cursor-pointer"
+                  >
+                    Save Changes
+                  </button>
+                </form>
+              )}
+
+              <div className="mt-4 max-h-[460px] divide-y divide-slate-100 overflow-y-auto pr-1">
+                {filteredTargets.map((t) => (
+                  <div
+                    key={t.id}
+                    className="flex flex-col gap-3 py-3.5 sm:flex-row sm:items-center sm:justify-between"
+                  >
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-2">
+                        <span
+                          className={`h-2 w-2 shrink-0 rounded-full ${
+                            t.enabled === 1 ? "bg-emerald-500" : "bg-slate-300"
+                          }`}
+                        />
+                        <p className="truncate text-sm font-semibold text-slate-900">
+                          {t.name}
+                        </p>
+                      </div>
+                      <p className="truncate text-xs text-slate-500">{t.url}</p>
+                      <div className="mt-1.5 flex flex-wrap gap-1.5 text-[11px] text-slate-600">
+                        <span className="rounded bg-slate-100 px-2 py-0.5">
+                          Expect: {t.expected_statuses}
+                        </span>
+                        {t.check_same_button_link === 1 && (
+                          <span className="rounded bg-indigo-50 px-2 py-0.5 text-indigo-700">
+                            Same Button Link
+                          </span>
+                        )}
+                        {t.check_timers === 1 && (
+                          <span className="rounded bg-slate-100 px-2 py-0.5">
+                            Timer
+                          </span>
+                        )}
+                        {t.check_payment_links === 1 && (
+                          <span className="rounded bg-slate-100 px-2 py-0.5">
+                            Payments
+                          </span>
+                        )}
+                        {t.required_text && (
+                          <span className="rounded bg-emerald-50 px-2 py-0.5 text-emerald-700">
+                            Keyword: {t.required_text}
+                          </span>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+                      <button
+                        type="button"
+                        disabled={crawlingTargetId === t.id}
+                        onClick={() => handleRunCrawl(t.id)}
+                        className="rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 cursor-pointer"
+                      >
+                        {crawlingTargetId === t.id ? "..." : "Test"}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setEditingTarget(t)}
+                        className="rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 cursor-pointer"
+                      >
+                        Edit
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleToggleTarget(t)}
+                        className="rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 cursor-pointer"
+                      >
+                        {t.enabled === 1 ? "Pause" : "Enable"}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleDeleteTarget(t.id)}
+                        className="rounded-lg border border-rose-200 px-2.5 py-1.5 text-xs font-medium text-rose-700 hover:bg-rose-50 cursor-pointer"
+                      >
+                        Delete
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          </div>
         </div>
-      </section>
+      )}
+
+      {/* =================================================================== */}
+      {/* TAB 3: EMAIL REPORTS & AUTOMATION                                   */}
+      {/* =================================================================== */}
+      {activeTab === "automation" && (
+        <div className="space-y-6">
+          <form
+            onSubmit={handleSaveEmail}
+            className="flex flex-col gap-4 rounded-3xl border border-slate-200 bg-white p-6 shadow-xs md:flex-row md:items-end md:justify-between"
+          >
+            <div className="flex-1">
+              <h2 className="text-lg font-bold text-slate-900">
+                Email Report Delivery
+              </h2>
+              <p className="mt-1 text-xs text-slate-500">
+                Every twice-daily crawl emails a full breakdown of page loading,
+                matched vs mismatched button names &amp; links, timers, and
+                payment links.
+              </p>
+              <div className="mt-4 flex flex-wrap gap-2">
+                <input
+                  type="email"
+                  value={alertEmail}
+                  onChange={(e) => setAlertEmail(e.target.value)}
+                  placeholder="you@gmail.com"
+                  className="w-full max-w-sm rounded-xl border border-slate-300 px-3.5 py-2 text-sm focus:border-slate-900 focus:outline-none"
+                />
+                <button
+                  type="submit"
+                  disabled={savingEmail}
+                  className="rounded-xl bg-slate-900 px-4 py-2 text-xs font-semibold text-white hover:bg-slate-800 cursor-pointer"
+                >
+                  {savingEmail ? "Saving..." : "Save Email"}
+                </button>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                disabled={sendingEmail || !activeRun}
+                onClick={() => handlePreviewOrSendEmail(true)}
+                className="rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-xs font-semibold text-slate-800 hover:bg-slate-50 disabled:opacity-50 cursor-pointer"
+              >
+                Preview Email Report
+              </button>
+              <button
+                type="button"
+                disabled={sendingEmail || !activeRun}
+                onClick={() => handlePreviewOrSendEmail(false)}
+                className="rounded-xl bg-emerald-600 px-4 py-2.5 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-50 cursor-pointer"
+              >
+                {sendingEmail ? "Sending..." : "Send Last Report Now"}
+              </button>
+            </div>
+          </form>
+
+          {emailPreview && (
+            <div className="rounded-3xl border border-slate-300 bg-white p-6 shadow-sm">
+              <div className="mb-3 flex items-center justify-between border-b border-slate-200 pb-3">
+                <div>
+                  <p className="text-xs font-semibold uppercase tracking-wider text-slate-500">
+                    Email Preview
+                  </p>
+                  <p className="text-sm font-bold text-slate-900">
+                    Subject: {emailPreview.subject}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setEmailPreview(null)}
+                  className="rounded-lg border border-slate-200 px-3 py-1 text-xs font-semibold text-slate-600 hover:bg-slate-100 cursor-pointer"
+                >
+                  Close Preview
+                </button>
+              </div>
+              <div
+                className="max-h-[480px] overflow-y-auto rounded-xl border border-slate-100"
+                dangerouslySetInnerHTML={{ __html: emailPreview.html }}
+              />
+            </div>
+          )}
+
+          <div className="grid gap-6 md:grid-cols-2">
+            <div className="rounded-3xl border border-slate-200 bg-white p-6 shadow-xs">
+              <h3 className="text-base font-bold text-slate-900">
+                Cloud Twice-Daily Schedule (GitHub Actions)
+              </h3>
+              <p className="mt-2 text-xs leading-relaxed text-slate-600">
+                Your repository includes{" "}
+                <code>.github/workflows/crawl.yml</code> configured to run on
+                free Ubuntu runners at <strong>04:23 UTC</strong> and{" "}
+                <strong>16:23 UTC</strong> (09:53 AM &amp; 09:53 PM IST) every
+                day, even when your PC is powered off.
+              </p>
+            </div>
+            <div className="rounded-3xl border border-slate-200 bg-white p-6 shadow-xs">
+              <h3 className="text-base font-bold text-slate-900">
+                What Each Crawl Inspects
+              </h3>
+              <ul className="mt-2 list-disc space-y-1 pl-5 text-xs text-slate-600">
+                <li>HTTP Status codes (`200`, `201`, `404`, `500`, `505`, `520–526`)</li>
+                <li>Button same-link match + mismatched button names/links</li>
+                <li>Countdown timers (ticking vs frozen vs expired)</li>
+                <li>Payment gateway links (HTTPS, 404/505, expired session)</li>
+                <li>SEO title, meta description, noindex, empty images, keywords</li>
+              </ul>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

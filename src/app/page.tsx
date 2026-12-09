@@ -7,6 +7,7 @@ import type {
   CrawlResultRecord,
   CrawlRunRecord,
   CrawlTarget,
+  SavedLinkList,
 } from "@/types/crawler";
 
 async function DashboardLoader() {
@@ -15,6 +16,7 @@ async function DashboardLoader() {
   let runs: CrawlRunRecord[] = [];
   let activeRun: CrawlRunRecord | null = null;
   let results: CrawlResultRecord[] = [];
+  let savedLists: SavedLinkList[] = [];
   let alertEmail = "";
   let initialError: string | null = null;
 
@@ -24,6 +26,7 @@ async function DashboardLoader() {
     runs = snap.runs;
     activeRun = snap.activeRun;
     results = snap.results;
+    savedLists = snap.savedLists;
     alertEmail = snap.alertEmail;
   } catch (err) {
     initialError =
@@ -41,6 +44,7 @@ async function DashboardLoader() {
       initialRuns={runs}
       initialActiveRun={activeRun}
       initialResults={results}
+      initialSavedLists={savedLists}
       initialAlertEmail={alertEmail}
       initialError={initialError}
       isVercelWithoutTurso={isVercelWithoutTurso}

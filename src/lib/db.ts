@@ -7,7 +7,9 @@ import type {
   CrawlRunRecord,
   CrawlTarget,
   CreateTargetInput,
+  PageMetaAudit,
   PaymentLinkCheck,
+  SavedLinkList,
   TimerAudit,
 } from "@/types/crawler";
 
@@ -15,10 +17,12 @@ interface LocalStore {
   nextTargetId: number;
   nextRunId: number;
   nextResultId: number;
+  nextListId?: number;
   alertEmail?: string;
   targets: CrawlTarget[];
   runs: CrawlRunRecord[];
   results: CrawlResultRecord[];
+  savedLists?: SavedLinkList[];
 }
 
 type SqlArg = string | number | null;
@@ -80,10 +84,6 @@ function decodeHranaValue(val: HranaValue | undefined): string | number | null {
   return val.value !== undefined ? String(val.value) : null;
 }
 
-/**
- * Executes one or more SQL statements in a single HTTP `/v2/pipeline` call,
- * with automatic exponential backoff + jitter on Turso 429 load-shed responses.
- */
 async function tursoPipeline(
   statements: SqlStatement[]
 ): Promise<QueryResult[]> {
@@ -264,6 +264,7 @@ function normalizeTarget(raw: Partial<CrawlTarget>): CrawlTarget {
     payment_selector: raw.payment_selector
       ? String(raw.payment_selector)
       : null,
+    required_text: raw.required_text ? String(raw.required_text) : null,
     enabled: raw.enabled !== undefined ? Number(raw.enabled) : 1,
     created_at: String(raw.created_at || new Date().toISOString()),
   };
@@ -283,6 +284,19 @@ function normalizeButtonAudit(raw?: Partial<ButtonAudit>): ButtonAudit {
       : [],
     buttonsFound: Array.isArray(raw?.buttonsFound) ? raw.buttonsFound : [],
     issues: Array.isArray(raw?.issues) ? raw.issues : [],
+  };
+}
+
+function normalizeMetaAudit(raw?: Partial<PageMetaAudit>): PageMetaAudit {
+  return {
+    title: raw?.title ?? null,
+    hasDescription: Boolean(raw?.hasDescription),
+    hasNoindex: Boolean(raw?.hasNoindex),
+    redirected: Boolean(raw?.redirected),
+    isHttps: raw?.isHttps ?? true,
+    emptyImageSrcCount: raw?.emptyImageSrcCount ?? 0,
+    requiredTextMatched:
+      raw?.requiredTextMatched !== undefined ? raw.requiredTextMatched : null,
   };
 }
 
@@ -332,6 +346,9 @@ function mapResultRow(
       message: "Skipped",
     }),
     payment_links: safeJsonParse<PaymentLinkCheck[]>(r.payment_links_json, []),
+    meta: normalizeMetaAudit(
+      safeJsonParse<Partial<PageMetaAudit>>(r.meta_json, {})
+    ),
     error_messages: safeJsonParse<string[]>(r.error_messages_json, []),
     checked_at: String(r.checked_at),
   };
@@ -356,6 +373,7 @@ function readLocalStore(): LocalStore {
         timer_selector: s.timer_selector || null,
         check_payment_links: s.check_payment_links === false ? 0 : 1,
         payment_selector: s.payment_selector || null,
+        required_text: s.required_text || null,
         enabled: 1,
         created_at: now,
       })
@@ -365,10 +383,12 @@ function readLocalStore(): LocalStore {
       nextTargetId: seededTargets.length + 1,
       nextRunId: 1,
       nextResultId: 1,
+      nextListId: 1,
       alertEmail: process.env.ALERT_EMAIL_TO?.trim() || "",
       targets: seededTargets,
       runs: [],
       results: [],
+      savedLists: [],
     };
     writeLocalStore(initial);
     return initial;
@@ -377,11 +397,14 @@ function readLocalStore(): LocalStore {
   const parsed = JSON.parse(fs.readFileSync(dbPath, "utf8")) as LocalStore;
   return {
     ...parsed,
+    nextListId: parsed.nextListId ?? 1,
+    savedLists: parsed.savedLists ?? [],
     targets: (parsed.targets || []).map(normalizeTarget),
     results: (parsed.results || []).map((r) => ({
       ...r,
       page_loaded: r.page_loaded ?? Boolean(r.expected_ok),
       buttons: normalizeButtonAudit(r.buttons),
+      meta: normalizeMetaAudit(r.meta),
     })),
   };
 }
@@ -391,10 +414,6 @@ function writeLocalStore(store: LocalStore): void {
   fs.writeFileSync(dbPath, JSON.stringify(store, null, 2), "utf8");
 }
 
-/**
- * Ensures tables exist in ONE batched pipeline call with a singleton in-flight lock
- * so parallel callers never spam Turso with duplicate DDL queries.
- */
 export async function ensureSchema(): Promise<void> {
   if (getDbMode() === "local_json") {
     readLocalStore();
@@ -429,7 +448,19 @@ export async function ensureSchema(): Promise<void> {
             timer_selector TEXT,
             check_payment_links INTEGER NOT NULL DEFAULT 1,
             payment_selector TEXT,
+            required_text TEXT,
             enabled INTEGER NOT NULL DEFAULT 1,
+            created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+          )
+        `,
+      },
+      {
+        sql: `
+          CREATE TABLE IF NOT EXISTS saved_lists (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            name TEXT NOT NULL,
+            description TEXT,
+            links_json TEXT NOT NULL DEFAULT '[]',
             created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
           )
         `,
@@ -467,6 +498,7 @@ export async function ensureSchema(): Promise<void> {
             buttons_json TEXT NOT NULL DEFAULT '{}',
             timer_json TEXT NOT NULL DEFAULT '{}',
             payment_links_json TEXT NOT NULL DEFAULT '[]',
+            meta_json TEXT NOT NULL DEFAULT '{}',
             error_messages_json TEXT NOT NULL DEFAULT '[]',
             checked_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
           )
@@ -477,7 +509,19 @@ export async function ensureSchema(): Promise<void> {
       },
     ]);
 
-    const count = Number(results[4]?.rows[0]?.cnt ?? 0);
+    // Safe forward migrations for existing Turso databases
+    for (const stmt of [
+      `ALTER TABLE targets ADD COLUMN required_text TEXT`,
+      `ALTER TABLE crawl_results ADD COLUMN meta_json TEXT NOT NULL DEFAULT '{}'`,
+    ]) {
+      try {
+        await tursoExecute(stmt);
+      } catch {
+        // Column already exists
+      }
+    }
+
+    const count = Number(results[5]?.rows[0]?.cnt ?? 0);
     if (count === 0) {
       const starters = getStarterTargets();
       await tursoPipeline(
@@ -487,8 +531,8 @@ export async function ensureSchema(): Promise<void> {
               name, url, expected_statuses,
               check_buttons, check_same_button_link, expected_button_link, button_selector,
               check_timers, timer_selector,
-              check_payment_links, payment_selector
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+              check_payment_links, payment_selector, required_text
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
           `,
           args: [
             input.name.trim(),
@@ -502,6 +546,7 @@ export async function ensureSchema(): Promise<void> {
             input.timer_selector?.trim() || null,
             input.check_payment_links === false ? 0 : 1,
             input.payment_selector?.trim() || null,
+            input.required_text?.trim() || null,
           ],
         }))
       );
@@ -519,15 +564,12 @@ export async function ensureSchema(): Promise<void> {
   }
 }
 
-/**
- * Loads all dashboard data in a SINGLE Turso pipeline HTTP request
- * to prevent 429 load-shedding on cold serverless invocations.
- */
 export async function getDashboardSnapshot(): Promise<{
   targets: CrawlTarget[];
   runs: CrawlRunRecord[];
   activeRun: CrawlRunRecord | null;
   results: CrawlResultRecord[];
+  savedLists: SavedLinkList[];
   alertEmail: string;
 }> {
   await ensureSchema();
@@ -540,15 +582,19 @@ export async function getDashboardSnapshot(): Promise<{
     const results = activeRun
       ? store.results.filter((res) => res.run_id === activeRun.id)
       : [];
+    const savedLists = [...(store.savedLists || [])].sort(
+      (a, b) => b.id - a.id
+    );
     const alertEmail =
       store.alertEmail || process.env.ALERT_EMAIL_TO?.trim() || "";
-    return { targets, runs, activeRun, results, alertEmail };
+    return { targets, runs, activeRun, results, savedLists, alertEmail };
   }
 
-  const [targetsRes, runsRes, emailRes] = await tursoPipeline([
+  const [targetsRes, runsRes, emailRes, listsRes] = await tursoPipeline([
     { sql: `SELECT * FROM targets ORDER BY id DESC` },
     { sql: `SELECT * FROM crawl_runs ORDER BY id DESC LIMIT 15` },
     { sql: `SELECT value FROM settings WHERE key = 'alert_email' LIMIT 1` },
+    { sql: `SELECT * FROM saved_lists ORDER BY id DESC` },
   ]);
 
   const targets = targetsRes.rows.map((r) =>
@@ -558,6 +604,13 @@ export async function getDashboardSnapshot(): Promise<{
   const activeRun = runs[0] ?? null;
   const dbEmail = emailRes.rows[0]?.value ? String(emailRes.rows[0].value) : "";
   const alertEmail = dbEmail || process.env.ALERT_EMAIL_TO?.trim() || "";
+  const savedLists: SavedLinkList[] = listsRes.rows.map((r) => ({
+    id: Number(r.id),
+    name: String(r.name),
+    description: r.description ? String(r.description) : null,
+    links_json: safeJsonParse<CreateTargetInput[]>(r.links_json, []),
+    created_at: String(r.created_at),
+  }));
 
   let results: CrawlResultRecord[] = [];
   if (activeRun) {
@@ -568,7 +621,67 @@ export async function getDashboardSnapshot(): Promise<{
     results = resRows.rows.map(mapResultRow);
   }
 
-  return { targets, runs, activeRun, results, alertEmail };
+  return { targets, runs, activeRun, results, savedLists, alertEmail };
+}
+
+export async function listSavedLists(): Promise<SavedLinkList[]> {
+  await ensureSchema();
+  if (getDbMode() === "local_json") {
+    const store = readLocalStore();
+    return [...(store.savedLists || [])].sort((a, b) => b.id - a.id);
+  }
+  const res = await tursoExecute(`SELECT * FROM saved_lists ORDER BY id DESC`);
+  return res.rows.map((r) => ({
+    id: Number(r.id),
+    name: String(r.name),
+    description: r.description ? String(r.description) : null,
+    links_json: safeJsonParse<CreateTargetInput[]>(r.links_json, []),
+    created_at: String(r.created_at),
+  }));
+}
+
+export async function createSavedList(params: {
+  name: string;
+  description?: string;
+  links: CreateTargetInput[];
+}): Promise<number> {
+  await ensureSchema();
+  if (getDbMode() === "local_json") {
+    const store = readLocalStore();
+    const id = store.nextListId || 1;
+    store.nextListId = id + 1;
+    store.savedLists = store.savedLists || [];
+    store.savedLists.push({
+      id,
+      name: params.name.trim(),
+      description: params.description?.trim() || null,
+      links_json: params.links,
+      created_at: new Date().toISOString(),
+    });
+    writeLocalStore(store);
+    return id;
+  }
+
+  const res = await tursoExecute(
+    `INSERT INTO saved_lists (name, description, links_json) VALUES (?, ?, ?)`,
+    [
+      params.name.trim(),
+      params.description?.trim() || null,
+      JSON.stringify(params.links),
+    ]
+  );
+  return res.lastInsertRowid;
+}
+
+export async function deleteSavedList(id: number): Promise<void> {
+  await ensureSchema();
+  if (getDbMode() === "local_json") {
+    const store = readLocalStore();
+    store.savedLists = (store.savedLists || []).filter((l) => l.id !== id);
+    writeLocalStore(store);
+    return;
+  }
+  await tursoExecute(`DELETE FROM saved_lists WHERE id = ?`, [id]);
 }
 
 export async function getAlertEmail(): Promise<string> {
@@ -619,6 +732,19 @@ export async function listTargets(onlyEnabled = false): Promise<CrawlTarget[]> {
   );
 }
 
+export async function getTargetById(id: number): Promise<CrawlTarget | null> {
+  await ensureSchema();
+  if (getDbMode() === "local_json") {
+    const store = readLocalStore();
+    return store.targets.find((t) => t.id === id) ?? null;
+  }
+  const res = await tursoExecute(`SELECT * FROM targets WHERE id = ? LIMIT 1`, [
+    id,
+  ]);
+  const row = res.rows[0];
+  return row ? normalizeTarget(row as unknown as Partial<CrawlTarget>) : null;
+}
+
 export async function createTarget(input: CreateTargetInput): Promise<number> {
   if (getDbMode() === "local_json") {
     const store = readLocalStore();
@@ -637,6 +763,7 @@ export async function createTarget(input: CreateTargetInput): Promise<number> {
         timer_selector: input.timer_selector?.trim() || null,
         check_payment_links: input.check_payment_links === false ? 0 : 1,
         payment_selector: input.payment_selector?.trim() || null,
+        required_text: input.required_text?.trim() || null,
         enabled: 1,
         created_at: new Date().toISOString(),
       })
@@ -652,8 +779,8 @@ export async function createTarget(input: CreateTargetInput): Promise<number> {
         name, url, expected_statuses,
         check_buttons, check_same_button_link, expected_button_link, button_selector,
         check_timers, timer_selector,
-        check_payment_links, payment_selector
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        check_payment_links, payment_selector, required_text
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `,
     [
       input.name.trim(),
@@ -667,6 +794,7 @@ export async function createTarget(input: CreateTargetInput): Promise<number> {
       input.timer_selector?.trim() || null,
       input.check_payment_links === false ? 0 : 1,
       input.payment_selector?.trim() || null,
+      input.required_text?.trim() || null,
     ]
   );
   return res.lastInsertRowid;
@@ -693,8 +821,8 @@ export async function createTargetsBulk(
           name, url, expected_statuses,
           check_buttons, check_same_button_link, expected_button_link, button_selector,
           check_timers, timer_selector,
-          check_payment_links, payment_selector
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          check_payment_links, payment_selector, required_text
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `,
       args: [
         input.name.trim(),
@@ -708,27 +836,152 @@ export async function createTargetsBulk(
         input.timer_selector?.trim() || null,
         input.check_payment_links === false ? 0 : 1,
         input.payment_selector?.trim() || null,
+        input.required_text?.trim() || null,
       ],
     }))
   );
   return results.map((r) => r.lastInsertRowid);
 }
 
-export async function toggleTarget(id: number, enabled: boolean): Promise<void> {
+export async function updateTarget(
+  id: number,
+  updates: Partial<CreateTargetInput> & { enabled?: boolean }
+): Promise<void> {
   await ensureSchema();
+
   if (getDbMode() === "local_json") {
     const store = readLocalStore();
-    store.targets = store.targets.map((t) =>
-      t.id === id ? { ...t, enabled: enabled ? 1 : 0 } : t
-    );
+    store.targets = store.targets.map((t) => {
+      if (t.id !== id) return t;
+      return normalizeTarget({
+        ...t,
+        name: updates.name !== undefined ? updates.name : t.name,
+        url: updates.url !== undefined ? updates.url : t.url,
+        expected_statuses:
+          updates.expected_statuses !== undefined
+            ? updates.expected_statuses
+            : t.expected_statuses,
+        check_buttons:
+          updates.check_buttons !== undefined
+            ? updates.check_buttons
+              ? 1
+              : 0
+            : t.check_buttons,
+        check_same_button_link:
+          updates.check_same_button_link !== undefined
+            ? updates.check_same_button_link
+              ? 1
+              : 0
+            : t.check_same_button_link,
+        expected_button_link:
+          updates.expected_button_link !== undefined
+            ? updates.expected_button_link
+            : t.expected_button_link,
+        button_selector:
+          updates.button_selector !== undefined
+            ? updates.button_selector
+            : t.button_selector,
+        check_timers:
+          updates.check_timers !== undefined
+            ? updates.check_timers
+              ? 1
+              : 0
+            : t.check_timers,
+        timer_selector:
+          updates.timer_selector !== undefined
+            ? updates.timer_selector
+            : t.timer_selector,
+        check_payment_links:
+          updates.check_payment_links !== undefined
+            ? updates.check_payment_links
+              ? 1
+              : 0
+            : t.check_payment_links,
+        payment_selector:
+          updates.payment_selector !== undefined
+            ? updates.payment_selector
+            : t.payment_selector,
+        required_text:
+          updates.required_text !== undefined
+            ? updates.required_text
+            : t.required_text,
+        enabled:
+          updates.enabled !== undefined
+            ? updates.enabled
+              ? 1
+              : 0
+            : t.enabled,
+      });
+    });
     writeLocalStore(store);
     return;
   }
 
-  await tursoExecute(`UPDATE targets SET enabled = ? WHERE id = ?`, [
-    enabled ? 1 : 0,
-    id,
-  ]);
+  const existing = await getTargetById(id);
+  if (!existing) return;
+
+  await tursoExecute(
+    `
+      UPDATE targets SET
+        name = ?, url = ?, expected_statuses = ?,
+        check_buttons = ?, check_same_button_link = ?,
+        expected_button_link = ?, button_selector = ?,
+        check_timers = ?, timer_selector = ?,
+        check_payment_links = ?, payment_selector = ?,
+        required_text = ?, enabled = ?
+      WHERE id = ?
+    `,
+    [
+      (updates.name ?? existing.name).trim(),
+      (updates.url ?? existing.url).trim(),
+      (updates.expected_statuses ?? existing.expected_statuses).trim(),
+      updates.check_buttons !== undefined
+        ? updates.check_buttons
+          ? 1
+          : 0
+        : existing.check_buttons,
+      updates.check_same_button_link !== undefined
+        ? updates.check_same_button_link
+          ? 1
+          : 0
+        : existing.check_same_button_link,
+      updates.expected_button_link !== undefined
+        ? updates.expected_button_link.trim() || null
+        : existing.expected_button_link,
+      updates.button_selector !== undefined
+        ? updates.button_selector.trim() || null
+        : existing.button_selector,
+      updates.check_timers !== undefined
+        ? updates.check_timers
+          ? 1
+          : 0
+        : existing.check_timers,
+      updates.timer_selector !== undefined
+        ? updates.timer_selector.trim() || null
+        : existing.timer_selector,
+      updates.check_payment_links !== undefined
+        ? updates.check_payment_links
+          ? 1
+          : 0
+        : existing.check_payment_links,
+      updates.payment_selector !== undefined
+        ? updates.payment_selector.trim() || null
+        : existing.payment_selector,
+      updates.required_text !== undefined
+        ? updates.required_text.trim() || null
+        : existing.required_text,
+      updates.enabled !== undefined
+        ? updates.enabled
+          ? 1
+          : 0
+        : existing.enabled,
+      id,
+    ]
+  );
+}
+
+export async function toggleTarget(id: number, enabled: boolean): Promise<void> {
+  await updateTarget(id, { enabled });
 }
 
 export async function deleteTarget(id: number): Promise<void> {
@@ -772,52 +1025,6 @@ export async function createCrawlRun(
   return res.lastInsertRowid;
 }
 
-export async function saveCrawlResult(
-  result: Omit<CrawlResultRecord, "id" | "checked_at">
-): Promise<void> {
-  await ensureSchema();
-  if (getDbMode() === "local_json") {
-    const store = readLocalStore();
-    const id = store.nextResultId++;
-    store.results.push({
-      ...result,
-      id,
-      checked_at: new Date().toISOString(),
-    });
-    writeLocalStore(store);
-    return;
-  }
-
-  await tursoExecute(
-    `
-      INSERT INTO crawl_results (
-        run_id, target_id, target_name, url, page_loaded, status_code, expected_ok,
-        overall_status, response_time_ms, final_url,
-        console_errors_json, failed_requests_json, buttons_json,
-        timer_json, payment_links_json, error_messages_json
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    `,
-    [
-      result.run_id,
-      result.target_id,
-      result.target_name,
-      result.url,
-      result.page_loaded ? 1 : 0,
-      result.status_code,
-      result.expected_ok ? 1 : 0,
-      result.overall_status,
-      result.response_time_ms,
-      result.final_url,
-      JSON.stringify(result.console_errors),
-      JSON.stringify(result.failed_requests),
-      JSON.stringify(result.buttons),
-      JSON.stringify(result.timer),
-      JSON.stringify(result.payment_links),
-      JSON.stringify(result.error_messages),
-    ]
-  );
-}
-
 export async function saveCrawlResultsBulk(
   results: Array<Omit<CrawlResultRecord, "id" | "checked_at">>
 ): Promise<void> {
@@ -846,8 +1053,8 @@ export async function saveCrawlResultsBulk(
           run_id, target_id, target_name, url, page_loaded, status_code, expected_ok,
           overall_status, response_time_ms, final_url,
           console_errors_json, failed_requests_json, buttons_json,
-          timer_json, payment_links_json, error_messages_json
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          timer_json, payment_links_json, meta_json, error_messages_json
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `,
       args: [
         result.run_id,
@@ -865,6 +1072,7 @@ export async function saveCrawlResultsBulk(
         JSON.stringify(result.buttons),
         JSON.stringify(result.timer),
         JSON.stringify(result.payment_links),
+        JSON.stringify(result.meta),
         JSON.stringify(result.error_messages),
       ],
     }))

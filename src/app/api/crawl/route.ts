@@ -6,14 +6,20 @@ import { getRunWithResults } from "@/lib/db";
 
 const execFileAsync = promisify(execFile);
 
-export async function POST() {
+export async function POST(request: Request) {
+  const body = (await request.json().catch(() => ({}))) as {
+    targetId?: number;
+  };
+  const targetId =
+    body.targetId && !Number.isNaN(Number(body.targetId))
+      ? Number(body.targetId)
+      : undefined;
+
   const ghToken = process.env.GITHUB_TOKEN?.trim();
   const ghRepo = process.env.GITHUB_REPO?.trim();
   const ghWorkflow =
     process.env.GITHUB_WORKFLOW_FILE?.trim() || "crawl.yml";
 
-  // On Vercel serverless, Playwright cannot launch Chromium directly.
-  // Dispatch GitHub Actions if configured.
   if (process.env.VERCEL === "1") {
     if (!ghToken || !ghRepo || ghRepo.includes("your-username")) {
       return NextResponse.json(
@@ -67,7 +73,8 @@ export async function POST() {
       cwd: process.cwd(),
       env: {
         ...process.env,
-        CRAWL_TRIGGER_SOURCE: "manual_local",
+        CRAWL_TRIGGER_SOURCE: targetId ? "single_target_local" : "manual_local",
+        ...(targetId ? { CRAWL_TARGET_ID: String(targetId) } : {}),
       },
       timeout: 120_000,
     });

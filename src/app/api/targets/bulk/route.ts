@@ -13,6 +13,7 @@ interface BulkRequestBody {
   timer_selector?: string;
   check_payment_links?: boolean;
   payment_selector?: string;
+  required_text?: string;
 }
 
 export async function POST(request: Request) {
@@ -70,6 +71,7 @@ export async function POST(request: Request) {
           timer_selector: body.timer_selector,
           check_payment_links: body.check_payment_links ?? true,
           payment_selector: body.payment_selector,
+          required_text: body.required_text,
         });
       } catch {
         invalidLines.push(line);

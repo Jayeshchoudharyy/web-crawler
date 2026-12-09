@@ -2,6 +2,7 @@ import { chromium, type Browser, type BrowserContext, type Page } from "playwrig
 import {
   createCrawlRun,
   finishCrawlRun,
+  getTargetById,
   listTargets,
   saveCrawlResultsBulk,
 } from "@/lib/db";
@@ -17,6 +18,7 @@ import type {
   CrawlResultRecord,
   CrawlTarget,
   MismatchedButton,
+  PageMetaAudit,
   PaymentLinkCheck,
   TimerAudit,
 } from "@/types/crawler";
@@ -747,6 +749,73 @@ async function crawlSingleTarget(
       const isHtmlPage =
         contentType.includes("text/html") || bodyLower.length > 0;
 
+      const parsedFinalUrl = new URL(finalUrl);
+      const isHttpsPage =
+        parsedFinalUrl.protocol === "https:" ||
+        parsedFinalUrl.hostname === "localhost" ||
+        parsedFinalUrl.hostname === "127.0.0.1";
+      const redirected =
+        finalUrl.replace(/\/+$/, "") !== target.url.replace(/\/+$/, "");
+
+      let meta: PageMetaAudit = {
+        title: null,
+        hasDescription: false,
+        hasNoindex: false,
+        redirected,
+        isHttps: isHttpsPage,
+        emptyImageSrcCount: 0,
+        requiredTextMatched: null,
+      };
+
+      if (isHtmlPage) {
+        const domMeta = await page.evaluate((reqText) => {
+          const title = document.title?.trim() || null;
+          const descEl = document.querySelector('meta[name="description"]');
+          const hasDescription = Boolean(
+            descEl?.getAttribute("content")?.trim()
+          );
+          const robotsEl = document.querySelector('meta[name="robots"]');
+          const hasNoindex = Boolean(
+            robotsEl?.getAttribute("content")?.toLowerCase().includes("noindex")
+          );
+          const imgs = Array.from(document.querySelectorAll("img"));
+          const emptyImageSrcCount = imgs.filter(
+            (img) => !img.getAttribute("src")?.trim()
+          ).length;
+
+          let requiredTextMatched: boolean | null = null;
+          if (reqText) {
+            const text = (document.body?.innerText || "").toLowerCase();
+            requiredTextMatched = text.includes(reqText.toLowerCase());
+          }
+
+          return {
+            title,
+            hasDescription,
+            hasNoindex,
+            emptyImageSrcCount,
+            requiredTextMatched,
+          };
+        }, target.required_text);
+
+        meta = {
+          ...domMeta,
+          redirected,
+          isHttps: isHttpsPage,
+        };
+
+        if (domMeta.requiredTextMatched === false && expectedOk) {
+          errorMessages.push(
+            `Required keyword "${target.required_text}" was not found on the page`
+          );
+        }
+        if (domMeta.emptyImageSrcCount > 0 && expectedOk) {
+          errorMessages.push(
+            `${domMeta.emptyImageSrcCount} image tag(s) have empty src attributes`
+          );
+        }
+      }
+
       const defaultButtons: ButtonAudit = {
         total: 0,
         visible: 0,
@@ -838,6 +907,7 @@ async function crawlSingleTarget(
         buttons,
         timer,
         payment_links: paymentLinks,
+        meta,
         error_messages: errorMessages,
       };
     } catch (err) {
@@ -879,6 +949,15 @@ async function crawlSingleTarget(
           message: "Skipped due to page load failure",
         },
         payment_links: [],
+        meta: {
+          title: null,
+          hasDescription: false,
+          hasNoindex: false,
+          redirected: false,
+          isHttps: target.url.startsWith("https://"),
+          emptyImageSrcCount: 0,
+          requiredTextMatched: null,
+        },
         error_messages: [`Page failed to load: ${describeNetworkError(msg)}`],
       };
     } finally {
@@ -889,7 +968,10 @@ async function crawlSingleTarget(
   throw new Error("Unexpected retry loop exit");
 }
 
-export async function runFullCrawl(triggerSource = "manual_local"): Promise<{
+export async function runFullCrawl(
+  triggerSource = "manual_local",
+  targetId?: number
+): Promise<{
   runId: number;
   results: CrawlResultRecord[];
   passedCount: number;
@@ -897,7 +979,13 @@ export async function runFullCrawl(triggerSource = "manual_local"): Promise<{
   telegramSent: boolean;
   emailSent: boolean;
 }> {
-  const targets = await listTargets(true);
+  let targets: CrawlTarget[];
+  if (targetId) {
+    const single = await getTargetById(targetId);
+    targets = single ? [single] : [];
+  } else {
+    targets = await listTargets(true);
+  }
   const runId = await createCrawlRun(triggerSource, targets.length);
 
   let browser: Browser | null = null;

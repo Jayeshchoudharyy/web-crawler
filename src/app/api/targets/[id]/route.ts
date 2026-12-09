@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
-import { deleteTarget, toggleTarget } from "@/lib/db";
+import { deleteTarget, updateTarget } from "@/lib/db";
+import type { CreateTargetInput } from "@/types/crawler";
 
 export async function PATCH(
   request: Request,
@@ -11,8 +12,10 @@ export async function PATCH(
     if (Number.isNaN(targetId)) {
       return NextResponse.json({ error: "Invalid target ID" }, { status: 400 });
     }
-    const body = (await request.json()) as { enabled?: boolean };
-    await toggleTarget(targetId, Boolean(body.enabled));
+    const body = (await request.json()) as Partial<CreateTargetInput> & {
+      enabled?: boolean;
+    };
+    await updateTarget(targetId, body);
     return NextResponse.json({ ok: true });
   } catch (err) {
     const message = err instanceof Error ? err.message : "Update failed";

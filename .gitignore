@@ -33,6 +33,7 @@ yarn-error.log*
 # env files (keep .env.example, ignore secrets)
 .env*
 !.env.example
+.env.local
 
 # local crawler database
 /data/

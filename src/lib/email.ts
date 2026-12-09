@@ -97,6 +97,19 @@ export function buildCrawlEmailReport(params: {
               )
               .join("")}</ul>`;
 
+      const metaSummary = [
+        r.meta?.title ? `Title: "${escapeHtml(r.meta.title)}"` : "No &lt;title&gt;",
+        r.meta?.redirected ? "Redirected" : null,
+        r.meta?.hasNoindex ? "NOINDEX active" : null,
+        r.meta?.requiredTextMatched === true
+          ? "Required keyword found"
+          : r.meta?.requiredTextMatched === false
+            ? "Required keyword missing"
+            : null,
+      ]
+        .filter(Boolean)
+        .join(" • ");
+
       const errorsHtml =
         r.error_messages.length === 0
           ? `<span style="color:#047857;">None</span>`
@@ -146,6 +159,10 @@ export function buildCrawlEmailReport(params: {
             <tr>
               <td style="padding:6px 8px;border-top:1px solid #f1f5f9;font-weight:600;vertical-align:top;">Payment Links</td>
               <td style="padding:6px 8px;border-top:1px solid #f1f5f9;">${paymentHtml}</td>
+            </tr>
+            <tr>
+              <td style="padding:6px 8px;border-top:1px solid #f1f5f9;font-weight:600;">Page Meta / SEO</td>
+              <td style="padding:6px 8px;border-top:1px solid #f1f5f9;">${metaSummary}</td>
             </tr>
             <tr>
               <td style="padding:6px 8px;border-top:1px solid #f1f5f9;font-weight:600;vertical-align:top;">Errors</td>

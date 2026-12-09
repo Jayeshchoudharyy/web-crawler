@@ -10,9 +10,12 @@ if (fs.existsSync(envLocalPath) && typeof process.loadEnvFile === "function") {
 
 async function main() {
   const trigger = process.env.CRAWL_TRIGGER_SOURCE || "cli";
+  const targetIdEnv = process.env.CRAWL_TARGET_ID
+    ? Number(process.env.CRAWL_TARGET_ID)
+    : undefined;
   console.log(`Starting QA Web Crawler (trigger: ${trigger})...`);
 
-  const summary = await runFullCrawl(trigger);
+  const summary = await runFullCrawl(trigger, targetIdEnv);
   console.log(
     `\nCrawl Run #${summary.runId} completed: ${summary.passedCount} passed/warning, ${summary.failedCount} failed.`
   );
