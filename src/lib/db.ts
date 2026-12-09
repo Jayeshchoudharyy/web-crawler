@@ -146,8 +146,11 @@ function getLocalDbPath(): string {
 }
 
 function getStarterTargets(): CreateTargetInput[] {
+  const vercelHost =
+    process.env.VERCEL_PROJECT_PRODUCTION_URL || process.env.VERCEL_URL;
   const baseUrl = (
-    process.env.CRAWLER_BASE_URL || "http://localhost:3000"
+    process.env.CRAWLER_BASE_URL ||
+    (vercelHost ? `https://${vercelHost}` : "http://localhost:3000")
   ).replace(/\/+$/, "");
 
   return [
