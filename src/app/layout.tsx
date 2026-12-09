@@ -37,18 +37,6 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
                 Dashboard
               </Link>
               <Link
-                href="/test-lab/healthy"
-                className="rounded-lg px-3 py-1.5 text-slate-700 hover:bg-slate-100 hover:text-slate-900"
-              >
-                Test Lab
-              </Link>
-              <Link
-                href="/test-lab/errors"
-                className="rounded-lg px-3 py-1.5 text-slate-700 hover:bg-slate-100 hover:text-slate-900"
-              >
-                Error Codes
-              </Link>
-              <Link
                 href="/setup"
                 className="rounded-lg bg-slate-100 px-3 py-1.5 text-slate-800 hover:bg-slate-200"
               >

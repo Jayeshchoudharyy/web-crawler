@@ -190,53 +190,7 @@ function getLocalDbPath(): string {
 }
 
 function getStarterTargets(): CreateTargetInput[] {
-  const vercelHost =
-    process.env.VERCEL_PROJECT_PRODUCTION_URL || process.env.VERCEL_URL;
-  const baseUrl = (
-    process.env.CRAWLER_BASE_URL ||
-    (vercelHost ? `https://${vercelHost}` : "http://localhost:3000")
-  ).replace(/\/+$/, "");
-
-  return [
-    {
-      name: "Test Lab: Healthy Matched Buttons & Timer",
-      url: `${baseUrl}/test-lab/healthy`,
-      expected_statuses: "200",
-      check_buttons: true,
-      check_same_button_link: true,
-      check_timers: true,
-      timer_selector: "[data-timer]",
-      check_payment_links: true,
-    },
-    {
-      name: "Test Lab: 201 Created Endpoint",
-      url: `${baseUrl}/api/test-lab/status?code=201`,
-      expected_statuses: "200,201",
-      check_buttons: false,
-      check_same_button_link: false,
-      check_timers: false,
-      check_payment_links: false,
-    },
-    {
-      name: "Test Lab: 505 Server Error Page",
-      url: `${baseUrl}/api/test-lab/status?code=505`,
-      expected_statuses: "200",
-      check_buttons: false,
-      check_same_button_link: false,
-      check_timers: false,
-      check_payment_links: false,
-    },
-    {
-      name: "Test Lab: Mismatched Buttons, Frozen Timer & Dead Payment",
-      url: `${baseUrl}/test-lab/broken-issues`,
-      expected_statuses: "200",
-      check_buttons: true,
-      check_same_button_link: true,
-      check_timers: true,
-      timer_selector: "[data-timer]",
-      check_payment_links: true,
-    },
-  ];
+  return [];
 }
 
 function normalizeTarget(raw: Partial<CrawlTarget>): CrawlTarget {
