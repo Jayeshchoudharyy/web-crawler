@@ -699,59 +699,79 @@ export async function getTargetById(id: number): Promise<CrawlTarget | null> {
   return row ? normalizeTarget(row as unknown as Partial<CrawlTarget>) : null;
 }
 
-export async function createTarget(input: CreateTargetInput): Promise<number> {
-  if (getDbMode() === "local_json") {
-    const store = readLocalStore();
-    const id = store.nextTargetId++;
-    store.targets.push(
-      normalizeTarget({
-        id,
-        name: input.name.trim(),
-        url: input.url.trim(),
-        expected_statuses: (input.expected_statuses || "200,201").trim(),
-        check_buttons: input.check_buttons === false ? 0 : 1,
-        check_same_button_link: input.check_same_button_link === false ? 0 : 1,
-        expected_button_link: input.expected_button_link?.trim() || null,
-        button_selector: input.button_selector?.trim() || null,
-        check_timers: input.check_timers === false ? 0 : 1,
-        timer_selector: input.timer_selector?.trim() || null,
-        check_payment_links: input.check_payment_links === false ? 0 : 1,
-        payment_selector: input.payment_selector?.trim() || null,
-        required_text: input.required_text?.trim() || null,
-        enabled: 1,
-        created_at: new Date().toISOString(),
-      })
-    );
-    writeLocalStore(store);
-    return id;
-  }
+const AUTOMATION_LIST_NAME = "Automation Links (Always Saved)";
 
-  await ensureSchema();
-  const res = await tursoExecute(
-    `
-      INSERT INTO targets (
-        name, url, expected_statuses,
-        check_buttons, check_same_button_link, expected_button_link, button_selector,
-        check_timers, timer_selector,
-        check_payment_links, payment_selector, required_text
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    `,
-    [
-      input.name.trim(),
-      input.url.trim(),
-      (input.expected_statuses || "200,201").trim(),
-      input.check_buttons === false ? 0 : 1,
-      input.check_same_button_link === false ? 0 : 1,
-      input.expected_button_link?.trim() || null,
-      input.button_selector?.trim() || null,
-      input.check_timers === false ? 0 : 1,
-      input.timer_selector?.trim() || null,
-      input.check_payment_links === false ? 0 : 1,
-      input.payment_selector?.trim() || null,
-      input.required_text?.trim() || null,
-    ]
-  );
-  return res.lastInsertRowid;
+function normalizeUrlKey(rawUrl: string): string {
+  const trimmed = rawUrl.trim();
+  try {
+    const parsed = new URL(trimmed);
+    const cleanPath =
+      parsed.pathname.length > 1
+        ? parsed.pathname.replace(/\/+$/, "")
+        : parsed.pathname;
+    return `${parsed.protocol.toLowerCase()}//${parsed.host.toLowerCase()}${cleanPath}${parsed.search}`;
+  } catch {
+    return trimmed.toLowerCase().replace(/\/+$/, "");
+  }
+}
+
+function toTargetInputSnapshot(
+  item: CrawlTarget | CreateTargetInput
+): CreateTargetInput {
+  const isRecord = "check_buttons" in item && typeof item.check_buttons === "number";
+  if (isRecord) {
+    const t = item as CrawlTarget;
+    return {
+      name: t.name,
+      url: t.url,
+      expected_statuses: t.expected_statuses,
+      check_buttons: t.check_buttons === 1,
+      check_same_button_link: t.check_same_button_link === 1,
+      expected_button_link: t.expected_button_link || undefined,
+      button_selector: t.button_selector || undefined,
+      check_timers: t.check_timers === 1,
+      timer_selector: t.timer_selector || undefined,
+      check_payment_links: t.check_payment_links === 1,
+      payment_selector: t.payment_selector || undefined,
+      required_text: t.required_text || undefined,
+    };
+  }
+  const c = item as CreateTargetInput;
+  return {
+    name: c.name.trim(),
+    url: c.url.trim(),
+    expected_statuses: (c.expected_statuses || "200,201").trim(),
+    check_buttons: c.check_buttons !== false,
+    check_same_button_link: c.check_same_button_link !== false,
+    expected_button_link: c.expected_button_link?.trim() || undefined,
+    button_selector: c.button_selector?.trim() || undefined,
+    check_timers: c.check_timers !== false,
+    timer_selector: c.timer_selector?.trim() || undefined,
+    check_payment_links: c.check_payment_links !== false,
+    payment_selector: c.payment_selector?.trim() || undefined,
+    required_text: c.required_text?.trim() || undefined,
+  };
+}
+
+function mergeAutomationArchiveLinks(
+  existing: CreateTargetInput[],
+  additions: CreateTargetInput[]
+): CreateTargetInput[] {
+  const byKey = new Map<string, CreateTargetInput>();
+  for (const item of existing) {
+    if (!item?.url) continue;
+    byKey.set(normalizeUrlKey(item.url), toTargetInputSnapshot(item));
+  }
+  for (const item of additions) {
+    if (!item?.url) continue;
+    byKey.set(normalizeUrlKey(item.url), toTargetInputSnapshot(item));
+  }
+  return Array.from(byKey.values());
+}
+
+export async function createTarget(input: CreateTargetInput): Promise<number> {
+  const [id] = await createTargetsBulk([input]);
+  return id;
 }
 
 export async function createTargetsBulk(
@@ -760,41 +780,221 @@ export async function createTargetsBulk(
   if (inputs.length === 0) return [];
   await ensureSchema();
 
+  // Deduplicate incoming batch by normalized URL while preserving order
+  const uniqueMap = new Map<string, CreateTargetInput>();
+  for (const item of inputs) {
+    uniqueMap.set(normalizeUrlKey(item.url), item);
+  }
+  const uniqueInputs = Array.from(uniqueMap.values());
+
   if (getDbMode() === "local_json") {
+    const store = readLocalStore();
+    const existingByUrl = new Map<string, number>();
+    store.targets.forEach((t, idx) => {
+      existingByUrl.set(normalizeUrlKey(t.url), idx);
+    });
+
     const ids: number[] = [];
-    for (const item of inputs) {
-      ids.push(await createTarget(item));
+    for (const input of uniqueInputs) {
+      const key = normalizeUrlKey(input.url);
+      const existingIdx = existingByUrl.get(key);
+      if (existingIdx !== undefined) {
+        const existing = store.targets[existingIdx];
+        store.targets[existingIdx] = normalizeTarget({
+          ...existing,
+          name: input.name.trim(),
+          url: input.url.trim(),
+          expected_statuses: (input.expected_statuses || "200,201").trim(),
+          check_buttons: input.check_buttons === false ? 0 : 1,
+          check_same_button_link:
+            input.check_same_button_link === false ? 0 : 1,
+          expected_button_link: input.expected_button_link?.trim() || null,
+          button_selector: input.button_selector?.trim() || null,
+          check_timers: input.check_timers === false ? 0 : 1,
+          timer_selector: input.timer_selector?.trim() || null,
+          check_payment_links: input.check_payment_links === false ? 0 : 1,
+          payment_selector: input.payment_selector?.trim() || null,
+          required_text: input.required_text?.trim() || null,
+          enabled: 1,
+        });
+        ids.push(existing.id);
+      } else {
+        const id = store.nextTargetId++;
+        store.targets.push(
+          normalizeTarget({
+            id,
+            name: input.name.trim(),
+            url: input.url.trim(),
+            expected_statuses: (input.expected_statuses || "200,201").trim(),
+            check_buttons: input.check_buttons === false ? 0 : 1,
+            check_same_button_link:
+              input.check_same_button_link === false ? 0 : 1,
+            expected_button_link: input.expected_button_link?.trim() || null,
+            button_selector: input.button_selector?.trim() || null,
+            check_timers: input.check_timers === false ? 0 : 1,
+            timer_selector: input.timer_selector?.trim() || null,
+            check_payment_links: input.check_payment_links === false ? 0 : 1,
+            payment_selector: input.payment_selector?.trim() || null,
+            required_text: input.required_text?.trim() || null,
+            enabled: 1,
+            created_at: new Date().toISOString(),
+          })
+        );
+        existingByUrl.set(key, store.targets.length - 1);
+        ids.push(id);
+      }
     }
+
+    // Automatically preserve all added links in permanent Automation Archive list
+    store.savedLists = store.savedLists || [];
+    const archiveIdx = store.savedLists.findIndex(
+      (l) => l.name === AUTOMATION_LIST_NAME
+    );
+    const mergedArchive = mergeAutomationArchiveLinks(
+      [
+        ...(archiveIdx >= 0 ? store.savedLists[archiveIdx].links_json : []),
+        ...store.targets.map(toTargetInputSnapshot),
+      ],
+      uniqueInputs
+    );
+    if (archiveIdx >= 0) {
+      store.savedLists[archiveIdx] = {
+        ...store.savedLists[archiveIdx],
+        description: `${mergedArchive.length} permanently saved automation link(s)`,
+        links_json: mergedArchive,
+      };
+    } else {
+      const listId = store.nextListId || 1;
+      store.nextListId = listId + 1;
+      store.savedLists.push({
+        id: listId,
+        name: AUTOMATION_LIST_NAME,
+        description: `${mergedArchive.length} permanently saved automation link(s)`,
+        links_json: mergedArchive,
+        created_at: new Date().toISOString(),
+      });
+    }
+
+    writeLocalStore(store);
     return ids;
   }
 
-  const results = await tursoPipeline(
-    inputs.map((input) => ({
-      sql: `
-        INSERT INTO targets (
-          name, url, expected_statuses,
-          check_buttons, check_same_button_link, expected_button_link, button_selector,
-          check_timers, timer_selector,
-          check_payment_links, payment_selector, required_text
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-      `,
-      args: [
-        input.name.trim(),
-        input.url.trim(),
-        (input.expected_statuses || "200,201").trim(),
-        input.check_buttons === false ? 0 : 1,
-        input.check_same_button_link === false ? 0 : 1,
-        input.expected_button_link?.trim() || null,
-        input.button_selector?.trim() || null,
-        input.check_timers === false ? 0 : 1,
-        input.timer_selector?.trim() || null,
-        input.check_payment_links === false ? 0 : 1,
-        input.payment_selector?.trim() || null,
-        input.required_text?.trim() || null,
-      ],
-    }))
+  const [targetsRes, archiveRes] = await tursoPipeline([
+    { sql: `SELECT * FROM targets` },
+    {
+      sql: `SELECT * FROM saved_lists WHERE name = ? ORDER BY id DESC LIMIT 1`,
+      args: [AUTOMATION_LIST_NAME],
+    },
+  ]);
+
+  const existingTargets = targetsRes.rows.map((r) =>
+    normalizeTarget(r as unknown as Partial<CrawlTarget>)
   );
-  return results.map((r) => r.lastInsertRowid);
+  const existingByUrl = new Map<string, CrawlTarget>();
+  for (const t of existingTargets) {
+    existingByUrl.set(normalizeUrlKey(t.url), t);
+  }
+
+  const statements: SqlStatement[] = [];
+  const existingIdsByStatementIdx = new Map<number, number>();
+  const targetStatementCount = uniqueInputs.length;
+
+  uniqueInputs.forEach((input, idx) => {
+    const existing = existingByUrl.get(normalizeUrlKey(input.url));
+    if (existing) {
+      existingIdsByStatementIdx.set(idx, existing.id);
+      statements.push({
+        sql: `
+          UPDATE targets SET
+            name = ?, url = ?, expected_statuses = ?,
+            check_buttons = ?, check_same_button_link = ?,
+            expected_button_link = ?, button_selector = ?,
+            check_timers = ?, timer_selector = ?,
+            check_payment_links = ?, payment_selector = ?,
+            required_text = ?, enabled = 1
+          WHERE id = ?
+        `,
+        args: [
+          input.name.trim(),
+          input.url.trim(),
+          (input.expected_statuses || "200,201").trim(),
+          input.check_buttons === false ? 0 : 1,
+          input.check_same_button_link === false ? 0 : 1,
+          input.expected_button_link?.trim() || null,
+          input.button_selector?.trim() || null,
+          input.check_timers === false ? 0 : 1,
+          input.timer_selector?.trim() || null,
+          input.check_payment_links === false ? 0 : 1,
+          input.payment_selector?.trim() || null,
+          input.required_text?.trim() || null,
+          existing.id,
+        ],
+      });
+    } else {
+      statements.push({
+        sql: `
+          INSERT INTO targets (
+            name, url, expected_statuses,
+            check_buttons, check_same_button_link, expected_button_link, button_selector,
+            check_timers, timer_selector,
+            check_payment_links, payment_selector, required_text, enabled
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)
+        `,
+        args: [
+          input.name.trim(),
+          input.url.trim(),
+          (input.expected_statuses || "200,201").trim(),
+          input.check_buttons === false ? 0 : 1,
+          input.check_same_button_link === false ? 0 : 1,
+          input.expected_button_link?.trim() || null,
+          input.button_selector?.trim() || null,
+          input.check_timers === false ? 0 : 1,
+          input.timer_selector?.trim() || null,
+          input.check_payment_links === false ? 0 : 1,
+          input.payment_selector?.trim() || null,
+          input.required_text?.trim() || null,
+        ],
+      });
+    }
+  });
+
+  const archiveRow = archiveRes.rows[0];
+  const prevArchiveLinks = archiveRow
+    ? safeJsonParse<CreateTargetInput[]>(archiveRow.links_json, [])
+    : [];
+  const mergedArchive = mergeAutomationArchiveLinks(
+    [...prevArchiveLinks, ...existingTargets.map(toTargetInputSnapshot)],
+    uniqueInputs
+  );
+
+  if (archiveRow) {
+    statements.push({
+      sql: `UPDATE saved_lists SET description = ?, links_json = ? WHERE id = ?`,
+      args: [
+        `${mergedArchive.length} permanently saved automation link(s)`,
+        JSON.stringify(mergedArchive),
+        Number(archiveRow.id),
+      ],
+    });
+  } else {
+    statements.push({
+      sql: `INSERT INTO saved_lists (name, description, links_json) VALUES (?, ?, ?)`,
+      args: [
+        AUTOMATION_LIST_NAME,
+        `${mergedArchive.length} permanently saved automation link(s)`,
+        JSON.stringify(mergedArchive),
+      ],
+    });
+  }
+
+  const results = await tursoPipeline(statements);
+  const ids: number[] = [];
+  for (let i = 0; i < targetStatementCount; i++) {
+    ids.push(
+      existingIdsByStatementIdx.get(i) ?? results[i]?.lastInsertRowid ?? 0
+    );
+  }
+  return ids;
 }
 
 export async function updateTarget(
