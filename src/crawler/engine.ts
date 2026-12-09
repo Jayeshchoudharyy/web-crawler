@@ -4,6 +4,7 @@ import {
   finishCrawlRun,
   getDbMode,
   getTargetById,
+  getTargetsByIds,
   listTargets,
   saveCrawlResultsBulk,
 } from "@/lib/db";
@@ -14,6 +15,7 @@ import {
 } from "@/lib/http-codes";
 import { sendTelegramAlert } from "@/lib/telegram";
 import type {
+  BrokenLinkItem,
   ButtonAudit,
   ButtonIssue,
   CrawlResultRecord,
@@ -21,6 +23,8 @@ import type {
   MismatchedButton,
   PageMetaAudit,
   PaymentLinkCheck,
+  PerformanceAudit,
+  SeoIssue,
   TimerAudit,
 } from "@/types/crawler";
 
@@ -662,6 +666,44 @@ async function crawlSingleTarget(
 
     const consoleErrors: string[] = [];
     const failedRequests: Array<{ url: string; status: number }> = [];
+    const requestTimings = new Map<
+      string,
+      { startedAt: number; resourceType: string }
+    >();
+    const slowRequests: Array<{
+      url: string;
+      durationMs: number;
+      resourceType: string;
+    }> = [];
+
+    await page.addInitScript(() => {
+      try {
+        (window as unknown as { __webqaLcp?: number; __webqaCls?: number }).__webqaLcp = 0;
+        (window as unknown as { __webqaLcp?: number; __webqaCls?: number }).__webqaCls = 0;
+        if (typeof PerformanceObserver !== "undefined") {
+          new PerformanceObserver((entryList) => {
+            const entries = entryList.getEntries();
+            const last = entries[entries.length - 1];
+            if (last) {
+              (window as unknown as { __webqaLcp?: number }).__webqaLcp = Math.round(last.startTime);
+            }
+          }).observe({ type: "largest-contentful-paint", buffered: true });
+
+          new PerformanceObserver((entryList) => {
+            for (const entry of entryList.getEntries() as Array<
+              PerformanceEntry & { value?: number; hadRecentInput?: boolean }
+            >) {
+              if (!entry.hadRecentInput && typeof entry.value === "number") {
+                const win = window as unknown as { __webqaCls?: number };
+                win.__webqaCls = (win.__webqaCls || 0) + entry.value;
+              }
+            }
+          }).observe({ type: "layout-shift", buffered: true });
+        }
+      } catch {
+        // ignore unsupported browser performance observer
+      }
+    });
 
     // Fulfill heavy media/fonts/analytics with empty 200 responses so pages
     // load 3-5x faster without triggering browser ERR_FAILED console errors.
@@ -686,6 +728,25 @@ async function crawlSingleTarget(
       return route.continue();
     });
 
+    page.on("request", (req) => {
+      requestTimings.set(req.url(), {
+        startedAt: Date.now(),
+        resourceType: req.resourceType(),
+      });
+    });
+    page.on("requestfinished", (req) => {
+      const timing = requestTimings.get(req.url());
+      if (timing) {
+        const dur = Date.now() - timing.startedAt;
+        if (dur > 1500 && slowRequests.length < 10) {
+          slowRequests.push({
+            url: req.url(),
+            durationMs: dur,
+            resourceType: timing.resourceType,
+          });
+        }
+      }
+    });
     page.on("console", (msg) => {
       if (msg.type() === "error") {
         consoleErrors.push(msg.text().slice(0, 240));
@@ -766,53 +827,366 @@ async function crawlSingleTarget(
         isHttps: isHttpsPage,
         emptyImageSrcCount: 0,
         requiredTextMatched: null,
+        canonicalUrl: null,
+        h1Count: 0,
+        h1Texts: [],
+        missingAltCount: 0,
+        robotsContent: null,
+        hasOgTags: false,
+        hasTwitterTags: false,
+        brokenInternalLinks: [],
+        brokenExternalLinks: [],
+        seoScore: 0,
+        seoIssues: [],
+      };
+
+      let performance: PerformanceAudit = {
+        domContentLoadedMs: null,
+        loadEventMs: null,
+        fcpMs: null,
+        lcpMs: null,
+        clsScore: null,
+        slowRequests: slowRequests.slice(0, 10),
       };
 
       if (isHtmlPage) {
-        const domMeta = await page.evaluate((reqText) => {
-          const title = document.title?.trim() || null;
-          const descEl = document.querySelector('meta[name="description"]');
-          const hasDescription = Boolean(
-            descEl?.getAttribute("content")?.trim()
-          );
-          const robotsEl = document.querySelector('meta[name="robots"]');
-          const hasNoindex = Boolean(
-            robotsEl?.getAttribute("content")?.toLowerCase().includes("noindex")
-          );
-          const imgs = Array.from(document.querySelectorAll("img"));
-          const emptyImageSrcCount = imgs.filter(
-            (img) => !img.getAttribute("src")?.trim()
-          ).length;
+        const domSnapshot = await page.evaluate(
+          ({ reqText, pageOrigin }) => {
+            const title = document.title?.trim() || null;
+            const descEl = document.querySelector('meta[name="description"]');
+            const hasDescription = Boolean(
+              descEl?.getAttribute("content")?.trim()
+            );
+            const robotsEl = document.querySelector('meta[name="robots"]');
+            const robotsContent =
+              robotsEl?.getAttribute("content")?.trim() || null;
+            const hasNoindex = Boolean(
+              robotsContent?.toLowerCase().includes("noindex")
+            );
+            const canonicalUrl =
+              document
+                .querySelector('link[rel="canonical"]')
+                ?.getAttribute("href")
+                ?.trim() || null;
 
-          let requiredTextMatched: boolean | null = null;
-          if (reqText) {
-            const text = (document.body?.innerText || "").toLowerCase();
-            requiredTextMatched = text.includes(reqText.toLowerCase());
-          }
+            const h1Elements = Array.from(document.querySelectorAll("h1"));
+            const h1Texts = h1Elements
+              .map((el) => (el.textContent || "").replace(/\s+/g, " ").trim())
+              .filter(Boolean)
+              .slice(0, 5);
 
-          return {
-            title,
-            hasDescription,
-            hasNoindex,
-            emptyImageSrcCount,
-            requiredTextMatched,
-          };
-        }, target.required_text);
+            const imgs = Array.from(document.querySelectorAll("img"));
+            const emptyImageSrcCount = imgs.filter(
+              (img) => !img.getAttribute("src")?.trim()
+            ).length;
+            const missingAltCount = imgs.filter(
+              (img) => img.getAttribute("alt") === null || !img.getAttribute("alt")?.trim()
+            ).length;
+
+            const hasOgTags = Boolean(
+              document.querySelector('meta[property="og:title"]') &&
+                document.querySelector('meta[property="og:description"]')
+            );
+            const hasTwitterTags = Boolean(
+              document.querySelector('meta[name="twitter:card"]') ||
+                document.querySelector('meta[name="twitter:title"]')
+            );
+
+            let requiredTextMatched: boolean | null = null;
+            if (reqText) {
+              const text = (document.body?.innerText || "").toLowerCase();
+              requiredTextMatched = text.includes(reqText.toLowerCase());
+            }
+
+            // Collect up to 6 internal and 4 external HTTP(S) anchors to check
+            const internalCandidates: Array<{ url: string; text: string }> = [];
+            const externalCandidates: Array<{ url: string; text: string }> = [];
+            const seenHref = new Set<string>();
+            for (const anchor of Array.from(document.querySelectorAll("a[href]"))) {
+              const href = anchor.getAttribute("href")?.trim();
+              if (
+                !href ||
+                href.startsWith("#") ||
+                href.startsWith("mailto:") ||
+                href.startsWith("tel:") ||
+                href.startsWith("javascript:")
+              ) {
+                continue;
+              }
+              try {
+                const resolved = new URL(href, window.location.href);
+                if (
+                  resolved.protocol !== "http:" &&
+                  resolved.protocol !== "https:"
+                ) {
+                  continue;
+                }
+                const abs = resolved.toString();
+                if (seenHref.has(abs)) continue;
+                seenHref.add(abs);
+                const text = (anchor.textContent || "")
+                  .replace(/\s+/g, " ")
+                  .trim()
+                  .slice(0, 60);
+                if (resolved.origin === pageOrigin) {
+                  if (internalCandidates.length < 6) {
+                    internalCandidates.push({ url: abs, text: text || abs });
+                  }
+                } else if (externalCandidates.length < 4) {
+                  externalCandidates.push({ url: abs, text: text || abs });
+                }
+              } catch {
+                // skip malformed
+              }
+            }
+
+            // Capture Web Vitals & Navigation Timing safely
+            let domContentLoadedMs: number | null = null;
+            let loadEventMs: number | null = null;
+            let fcpMs: number | null = null;
+            let lcpMs: number | null = null;
+            let clsScore: number | null = null;
+
+            try {
+              const nav = window.performance.getEntriesByType(
+                "navigation"
+              )[0] as PerformanceNavigationTiming | undefined;
+              if (nav) {
+                domContentLoadedMs =
+                  nav.domContentLoadedEventEnd > 0
+                    ? Math.round(nav.domContentLoadedEventEnd)
+                    : null;
+                loadEventMs =
+                  nav.loadEventEnd > 0 ? Math.round(nav.loadEventEnd) : null;
+              }
+              const fcpEntry = window.performance
+                .getEntriesByType("paint")
+                .find((p) => p.name === "first-contentful-paint");
+              if (fcpEntry) {
+                fcpMs = Math.round(fcpEntry.startTime);
+              }
+              const win = window as unknown as {
+                __webqaLcp?: number;
+                __webqaCls?: number;
+              };
+              if (typeof win.__webqaLcp === "number" && win.__webqaLcp > 0) {
+                lcpMs = win.__webqaLcp;
+              }
+              if (typeof win.__webqaCls === "number") {
+                clsScore = Number(win.__webqaCls.toFixed(3));
+              }
+            } catch {
+              // ignore unsupported metrics
+            }
+
+            return {
+              title,
+              hasDescription,
+              robotsContent,
+              hasNoindex,
+              canonicalUrl,
+              h1Count: h1Elements.length,
+              h1Texts,
+              emptyImageSrcCount,
+              missingAltCount,
+              hasOgTags,
+              hasTwitterTags,
+              requiredTextMatched,
+              internalCandidates,
+              externalCandidates,
+              domContentLoadedMs,
+              loadEventMs,
+              fcpMs,
+              lcpMs,
+              clsScore,
+            };
+          },
+          { reqText: target.required_text, pageOrigin: parsedFinalUrl.origin }
+        );
+
+        const [internalChecks, externalChecks] = expectedOk
+          ? await Promise.all([
+              Promise.all(
+                domSnapshot.internalCandidates.map(async (item) => ({
+                  item,
+                  check: await checkUrlReachabilityCached(
+                    item.url,
+                    urlCache,
+                    5000
+                  ),
+                }))
+              ),
+              Promise.all(
+                domSnapshot.externalCandidates.map(async (item) => ({
+                  item,
+                  check: await checkUrlReachabilityCached(
+                    item.url,
+                    urlCache,
+                    5000
+                  ),
+                }))
+              ),
+            ])
+          : [[], []];
+
+        const brokenInternalLinks: BrokenLinkItem[] = internalChecks
+          .filter(({ check }) => !check.ok)
+          .map(({ item, check }) => ({
+            url: item.url,
+            text: item.text,
+            status: check.statusCode,
+            error: check.error,
+          }));
+        const brokenExternalLinks: BrokenLinkItem[] = externalChecks
+          .filter(({ check }) => !check.ok)
+          .map(({ item, check }) => ({
+            url: item.url,
+            text: item.text,
+            status: check.statusCode,
+            error: check.error,
+          }));
+
+        // Build deterministic on-page technical SEO checklist score (0-100)
+        const seoIssues: SeoIssue[] = [];
+        let seoScore = 100;
+
+        if (!domSnapshot.title) {
+          seoScore -= 18;
+          seoIssues.push({
+            check: "Missing <title>",
+            severity: "critical",
+            message: "Page has no <title> tag or title is empty.",
+            fix: "Add a unique 50–60 character <title> inside <head>.",
+          });
+        }
+        if (!domSnapshot.hasDescription) {
+          seoScore -= 14;
+          seoIssues.push({
+            check: "Missing Meta Description",
+            severity: "warning",
+            message: "Missing <meta name=\"description\"> tag.",
+            fix: "Add a concise 140–160 character meta description summarizing the page.",
+          });
+        }
+        if (domSnapshot.h1Count === 0) {
+          seoScore -= 15;
+          seoIssues.push({
+            check: "Missing H1 Heading",
+            severity: "critical",
+            message: "No <h1> heading found on the page.",
+            fix: "Add one clear primary <h1> heading describing the page topic.",
+          });
+        } else if (domSnapshot.h1Count > 1) {
+          seoScore -= 8;
+          seoIssues.push({
+            check: "Multiple H1 Headings",
+            severity: "warning",
+            message: `Found ${domSnapshot.h1Count} <h1> headings on this page.`,
+            fix: "Keep a single primary <h1> heading and use <h2>–<h6> for subsections.",
+          });
+        }
+        if (!domSnapshot.canonicalUrl) {
+          seoScore -= 10;
+          seoIssues.push({
+            check: "Missing Canonical URL",
+            severity: "warning",
+            message: "Missing <link rel=\"canonical\"> tag.",
+            fix: "Add a self-referencing canonical URL to prevent duplicate indexing.",
+          });
+        }
+        if (domSnapshot.hasNoindex) {
+          seoScore -= 12;
+          seoIssues.push({
+            check: "Noindex Robots Directive",
+            severity: "warning",
+            message: `Robots meta directive contains noindex ("${domSnapshot.robotsContent}").`,
+            fix: "Remove noindex if this page should be indexed by search engines.",
+          });
+        }
+        if (domSnapshot.missingAltCount > 0) {
+          seoScore -= Math.min(12, domSnapshot.missingAltCount * 2);
+          seoIssues.push({
+            check: "Missing Image Alt Text",
+            severity: "info",
+            message: `${domSnapshot.missingAltCount} image(s) are missing descriptive alt text.`,
+            fix: "Add meaningful alt attributes to all informative <img> tags.",
+          });
+        }
+        if (!domSnapshot.hasOgTags) {
+          seoScore -= 6;
+          seoIssues.push({
+            check: "Incomplete Open Graph Tags",
+            severity: "info",
+            message: "Missing og:title or og:description metadata.",
+            fix: "Add og:title and og:description meta tags for social sharing.",
+          });
+        }
+        if (!domSnapshot.hasTwitterTags) {
+          seoScore -= 5;
+          seoIssues.push({
+            check: "Missing Twitter Card Tags",
+            severity: "info",
+            message: "No twitter:card or twitter:title metadata detected.",
+            fix: "Add <meta name=\"twitter:card\" content=\"summary_large_image\">.",
+          });
+        }
+        if (brokenInternalLinks.length > 0) {
+          seoScore -= Math.min(15, brokenInternalLinks.length * 5);
+          seoIssues.push({
+            check: "Broken Internal Links",
+            severity: "critical",
+            message: `${brokenInternalLinks.length} internal link(s) failed reachability checks.`,
+            fix: "Update or remove broken internal href destinations.",
+          });
+        }
+        if (brokenExternalLinks.length > 0) {
+          seoScore -= Math.min(10, brokenExternalLinks.length * 4);
+          seoIssues.push({
+            check: "Broken External Links",
+            severity: "warning",
+            message: `${brokenExternalLinks.length} external link(s) returned errors or timeouts.`,
+            fix: "Verify or replace failing external links.",
+          });
+        }
 
         meta = {
-          ...domMeta,
+          title: domSnapshot.title,
+          hasDescription: domSnapshot.hasDescription,
+          hasNoindex: domSnapshot.hasNoindex,
           redirected,
           isHttps: isHttpsPage,
+          emptyImageSrcCount: domSnapshot.emptyImageSrcCount,
+          requiredTextMatched: domSnapshot.requiredTextMatched,
+          canonicalUrl: domSnapshot.canonicalUrl,
+          h1Count: domSnapshot.h1Count,
+          h1Texts: domSnapshot.h1Texts,
+          missingAltCount: domSnapshot.missingAltCount,
+          robotsContent: domSnapshot.robotsContent,
+          hasOgTags: domSnapshot.hasOgTags,
+          hasTwitterTags: domSnapshot.hasTwitterTags,
+          brokenInternalLinks,
+          brokenExternalLinks,
+          seoScore: Math.max(0, Math.min(100, seoScore)),
+          seoIssues,
         };
 
-        if (domMeta.requiredTextMatched === false && expectedOk) {
+        performance = {
+          domContentLoadedMs: domSnapshot.domContentLoadedMs,
+          loadEventMs: domSnapshot.loadEventMs,
+          fcpMs: domSnapshot.fcpMs,
+          lcpMs: domSnapshot.lcpMs,
+          clsScore: domSnapshot.clsScore,
+          slowRequests: slowRequests.slice(0, 10),
+        };
+
+        if (domSnapshot.requiredTextMatched === false && expectedOk) {
           errorMessages.push(
             `Required keyword "${target.required_text}" was not found on the page`
           );
         }
-        if (domMeta.emptyImageSrcCount > 0 && expectedOk) {
+        if (domSnapshot.emptyImageSrcCount > 0 && expectedOk) {
           errorMessages.push(
-            `${domMeta.emptyImageSrcCount} image tag(s) have empty src attributes`
+            `${domSnapshot.emptyImageSrcCount} image tag(s) have empty src attributes`
           );
         }
       }
@@ -909,6 +1283,7 @@ async function crawlSingleTarget(
         timer,
         payment_links: paymentLinks,
         meta,
+        performance,
         error_messages: errorMessages,
       };
     } catch (err) {
@@ -958,6 +1333,25 @@ async function crawlSingleTarget(
           isHttps: target.url.startsWith("https://"),
           emptyImageSrcCount: 0,
           requiredTextMatched: null,
+          canonicalUrl: null,
+          h1Count: 0,
+          h1Texts: [],
+          missingAltCount: 0,
+          robotsContent: null,
+          hasOgTags: false,
+          hasTwitterTags: false,
+          brokenInternalLinks: [],
+          brokenExternalLinks: [],
+          seoScore: 0,
+          seoIssues: [],
+        },
+        performance: {
+          domContentLoadedMs: null,
+          loadEventMs: null,
+          fcpMs: null,
+          lcpMs: null,
+          clsScore: null,
+          slowRequests: slowRequests.slice(0, 10),
         },
         error_messages: [`Page failed to load: ${describeNetworkError(msg)}`],
       };
@@ -971,7 +1365,8 @@ async function crawlSingleTarget(
 
 export async function runFullCrawl(
   triggerSource = "manual_local",
-  targetId?: number
+  targetId?: number,
+  targetIds?: number[]
 ): Promise<{
   runId: number;
   results: CrawlResultRecord[];
@@ -982,7 +1377,9 @@ export async function runFullCrawl(
 }> {
   const dbMode = getDbMode();
   let targets: CrawlTarget[];
-  if (targetId) {
+  if (targetIds && targetIds.length > 0) {
+    targets = await getTargetsByIds(targetIds);
+  } else if (targetId) {
     const single = await getTargetById(targetId);
     targets = single ? [single] : [];
   } else {

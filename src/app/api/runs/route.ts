@@ -1,5 +1,9 @@
 import { NextResponse } from "next/server";
-import { getRunWithResults, listRecentRuns } from "@/lib/db";
+import {
+  getRunWithResults,
+  listRecentResults,
+  listRecentRuns,
+} from "@/lib/db";
 
 export async function GET(request: Request) {
   try {
@@ -7,17 +11,19 @@ export async function GET(request: Request) {
     const runIdParam = searchParams.get("runId");
     const runId = runIdParam ? Number(runIdParam) : undefined;
 
-    const [runs, detail] = await Promise.all([
-      listRecentRuns(20),
+    const [runs, detail, recentResults] = await Promise.all([
+      listRecentRuns(50),
       getRunWithResults(
         runId && !Number.isNaN(runId) ? runId : undefined
       ),
+      listRecentResults(250),
     ]);
 
     return NextResponse.json({
       runs,
       activeRun: detail.run,
       results: detail.results,
+      recentResults,
     });
   } catch (err) {
     const message = err instanceof Error ? err.message : "Failed to load runs";

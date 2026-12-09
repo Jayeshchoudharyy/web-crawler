@@ -39,6 +39,7 @@ export async function POST(request: Request) {
     const id = await createTarget({
       name: body.name,
       url: body.url,
+      category: body.category,
       expected_statuses: body.expected_statuses || "200,201",
       check_buttons: body.check_buttons ?? true,
       check_same_button_link: body.check_same_button_link ?? true,

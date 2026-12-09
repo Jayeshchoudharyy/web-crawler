@@ -9,11 +9,17 @@ const execFileAsync = promisify(execFile);
 export async function POST(request: Request) {
   const body = (await request.json().catch(() => ({}))) as {
     targetId?: number;
+    targetIds?: number[];
   };
   const targetId =
     body.targetId && !Number.isNaN(Number(body.targetId))
       ? Number(body.targetId)
       : undefined;
+  const targetIds = Array.isArray(body.targetIds)
+    ? body.targetIds
+        .map((id) => Number(id))
+        .filter((id) => Number.isInteger(id) && id > 0)
+    : undefined;
 
   const ghToken = process.env.GITHUB_TOKEN?.trim();
   const ghRepo = process.env.GITHUB_REPO?.trim();
@@ -73,8 +79,16 @@ export async function POST(request: Request) {
       cwd: process.cwd(),
       env: {
         ...process.env,
-        CRAWL_TRIGGER_SOURCE: targetId ? "single_target_local" : "manual_local",
+        CRAWL_TRIGGER_SOURCE:
+          targetIds && targetIds.length > 0
+            ? "selected_targets_local"
+            : targetId
+              ? "single_target_local"
+              : "manual_local",
         ...(targetId ? { CRAWL_TARGET_ID: String(targetId) } : {}),
+        ...(targetIds && targetIds.length > 0
+          ? { CRAWL_TARGET_IDS: targetIds.join(",") }
+          : {}),
       },
       timeout: 120_000,
     });

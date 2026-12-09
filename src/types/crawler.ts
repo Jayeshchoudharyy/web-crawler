@@ -1,7 +1,17 @@
+export type TargetCategory =
+  | "homepage"
+  | "landing"
+  | "thank_you"
+  | "contact"
+  | "payment"
+  | "blog"
+  | "custom";
+
 export interface CrawlTarget {
   id: number;
   name: string;
   url: string;
+  category: TargetCategory;
   expected_statuses: string;
   check_buttons: number;
   check_same_button_link: number;
@@ -19,6 +29,7 @@ export interface CrawlTarget {
 export interface CreateTargetInput {
   name: string;
   url: string;
+  category?: TargetCategory;
   expected_statuses?: string;
   check_buttons?: boolean;
   check_same_button_link?: boolean;
@@ -81,6 +92,20 @@ export interface PaymentLinkCheck {
   error: string | null;
 }
 
+export interface SeoIssue {
+  check: string;
+  severity: "critical" | "warning" | "info";
+  message: string;
+  fix: string;
+}
+
+export interface BrokenLinkItem {
+  url: string;
+  status: number | null;
+  text: string;
+  error?: string | null;
+}
+
 export interface PageMetaAudit {
   title: string | null;
   hasDescription: boolean;
@@ -89,6 +114,26 @@ export interface PageMetaAudit {
   isHttps: boolean;
   emptyImageSrcCount: number;
   requiredTextMatched: boolean | null;
+  canonicalUrl: string | null;
+  h1Count: number;
+  h1Texts: string[];
+  missingAltCount: number;
+  robotsContent: string | null;
+  hasOgTags: boolean;
+  hasTwitterTags: boolean;
+  brokenInternalLinks: BrokenLinkItem[];
+  brokenExternalLinks: BrokenLinkItem[];
+  seoScore: number;
+  seoIssues: SeoIssue[];
+}
+
+export interface PerformanceAudit {
+  domContentLoadedMs: number | null;
+  loadEventMs: number | null;
+  fcpMs: number | null;
+  lcpMs: number | null;
+  clsScore: number | null;
+  slowRequests: Array<{ url: string; durationMs: number; resourceType: string }>;
 }
 
 export interface CrawlResultRecord {
@@ -109,6 +154,7 @@ export interface CrawlResultRecord {
   timer: TimerAudit;
   payment_links: PaymentLinkCheck[];
   meta: PageMetaAudit;
+  performance: PerformanceAudit;
   error_messages: string[];
   checked_at: string;
 }

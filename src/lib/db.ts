@@ -9,7 +9,9 @@ import type {
   CreateTargetInput,
   PageMetaAudit,
   PaymentLinkCheck,
+  PerformanceAudit,
   SavedLinkList,
+  TargetCategory,
   TimerAudit,
 } from "@/types/crawler";
 
@@ -19,6 +21,7 @@ interface LocalStore {
   nextResultId: number;
   nextListId?: number;
   alertEmail?: string;
+  perfThresholdMs?: number;
   targets: CrawlTarget[];
   runs: CrawlRunRecord[];
   results: CrawlResultRecord[];
@@ -193,11 +196,52 @@ function getStarterTargets(): CreateTargetInput[] {
   return [];
 }
 
+export function inferCategoryFromUrl(
+  rawUrl: string,
+  explicit?: string | null
+): TargetCategory {
+  const valid: TargetCategory[] = [
+    "homepage",
+    "landing",
+    "thank_you",
+    "contact",
+    "payment",
+    "blog",
+    "custom",
+  ];
+  if (explicit && valid.includes(explicit as TargetCategory)) {
+    return explicit as TargetCategory;
+  }
+  const lower = rawUrl.toLowerCase();
+  if (lower.includes("thank-you") || lower.includes("thankyou")) {
+    return "thank_you";
+  }
+  if (lower.includes("contact")) return "contact";
+  if (
+    lower.includes("pay") ||
+    lower.includes("checkout") ||
+    lower.includes("razorpay") ||
+    lower.includes("stripe")
+  ) {
+    return "payment";
+  }
+  if (lower.includes("/blog") || lower.includes("/article")) return "blog";
+  try {
+    const parsed = new URL(rawUrl);
+    if (parsed.pathname === "/" || parsed.pathname === "") return "homepage";
+  } catch {
+    // ignore URL parse error
+  }
+  return "landing";
+}
+
 function normalizeTarget(raw: Partial<CrawlTarget>): CrawlTarget {
+  const url = String(raw.url || "");
   return {
     id: Number(raw.id),
     name: String(raw.name || ""),
-    url: String(raw.url || ""),
+    url,
+    category: inferCategoryFromUrl(url, raw.category),
     expected_statuses: String(raw.expected_statuses || "200,201"),
     check_buttons:
       raw.check_buttons !== undefined ? Number(raw.check_buttons) : 1,
@@ -251,6 +295,34 @@ function normalizeMetaAudit(raw?: Partial<PageMetaAudit>): PageMetaAudit {
     emptyImageSrcCount: raw?.emptyImageSrcCount ?? 0,
     requiredTextMatched:
       raw?.requiredTextMatched !== undefined ? raw.requiredTextMatched : null,
+    canonicalUrl: raw?.canonicalUrl ?? null,
+    h1Count: raw?.h1Count ?? 0,
+    h1Texts: Array.isArray(raw?.h1Texts) ? raw.h1Texts : [],
+    missingAltCount: raw?.missingAltCount ?? 0,
+    robotsContent: raw?.robotsContent ?? null,
+    hasOgTags: raw?.hasOgTags ?? false,
+    hasTwitterTags: raw?.hasTwitterTags ?? false,
+    brokenInternalLinks: Array.isArray(raw?.brokenInternalLinks)
+      ? raw.brokenInternalLinks
+      : [],
+    brokenExternalLinks: Array.isArray(raw?.brokenExternalLinks)
+      ? raw.brokenExternalLinks
+      : [],
+    seoScore: raw?.seoScore ?? 0,
+    seoIssues: Array.isArray(raw?.seoIssues) ? raw.seoIssues : [],
+  };
+}
+
+function normalizePerformanceAudit(
+  raw?: Partial<PerformanceAudit>
+): PerformanceAudit {
+  return {
+    domContentLoadedMs: raw?.domContentLoadedMs ?? null,
+    loadEventMs: raw?.loadEventMs ?? null,
+    fcpMs: raw?.fcpMs ?? null,
+    lcpMs: raw?.lcpMs ?? null,
+    clsScore: raw?.clsScore ?? null,
+    slowRequests: Array.isArray(raw?.slowRequests) ? raw.slowRequests : [],
   };
 }
 
@@ -303,6 +375,9 @@ function mapResultRow(
     meta: normalizeMetaAudit(
       safeJsonParse<Partial<PageMetaAudit>>(r.meta_json, {})
     ),
+    performance: normalizePerformanceAudit(
+      safeJsonParse<Partial<PerformanceAudit>>(r.performance_json, {})
+    ),
     error_messages: safeJsonParse<string[]>(r.error_messages_json, []),
     checked_at: String(r.checked_at),
   };
@@ -339,6 +414,7 @@ function readLocalStore(): LocalStore {
       nextResultId: 1,
       nextListId: 1,
       alertEmail: process.env.ALERT_EMAIL_TO?.trim() || "",
+      perfThresholdMs: 2500,
       targets: seededTargets,
       runs: [],
       results: [],
@@ -364,6 +440,7 @@ function readLocalStore(): LocalStore {
   return {
     ...parsed,
     nextListId: parsed.nextListId ?? 1,
+    perfThresholdMs: parsed.perfThresholdMs ?? 2500,
     savedLists: parsed.savedLists ?? [],
     targets: dedupedTargets,
     results: (parsed.results || []).map((r) => ({
@@ -371,6 +448,7 @@ function readLocalStore(): LocalStore {
       page_loaded: r.page_loaded ?? Boolean(r.expected_ok),
       buttons: normalizeButtonAudit(r.buttons),
       meta: normalizeMetaAudit(r.meta),
+      performance: normalizePerformanceAudit(r.performance),
     })),
   };
 }
@@ -405,6 +483,7 @@ export async function ensureSchema(): Promise<void> {
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             name TEXT NOT NULL,
             url TEXT NOT NULL,
+            category TEXT NOT NULL DEFAULT 'custom',
             expected_statuses TEXT NOT NULL DEFAULT '200,201',
             check_buttons INTEGER NOT NULL DEFAULT 1,
             check_same_button_link INTEGER NOT NULL DEFAULT 1,
@@ -465,6 +544,7 @@ export async function ensureSchema(): Promise<void> {
             timer_json TEXT NOT NULL DEFAULT '{}',
             payment_links_json TEXT NOT NULL DEFAULT '[]',
             meta_json TEXT NOT NULL DEFAULT '{}',
+            performance_json TEXT NOT NULL DEFAULT '{}',
             error_messages_json TEXT NOT NULL DEFAULT '[]',
             checked_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
           )
@@ -484,7 +564,9 @@ export async function ensureSchema(): Promise<void> {
     // Safe forward migrations for existing Turso databases
     for (const stmt of [
       `ALTER TABLE targets ADD COLUMN required_text TEXT`,
+      `ALTER TABLE targets ADD COLUMN category TEXT NOT NULL DEFAULT 'custom'`,
       `ALTER TABLE crawl_results ADD COLUMN meta_json TEXT NOT NULL DEFAULT '{}'`,
+      `ALTER TABLE crawl_results ADD COLUMN performance_json TEXT NOT NULL DEFAULT '{}'`,
     ]) {
       try {
         await tursoExecute(stmt);
@@ -541,41 +623,67 @@ export async function getDashboardSnapshot(): Promise<{
   runs: CrawlRunRecord[];
   activeRun: CrawlRunRecord | null;
   results: CrawlResultRecord[];
+  recentResults: CrawlResultRecord[];
   savedLists: SavedLinkList[];
   alertEmail: string;
+  perfThresholdMs: number;
 }> {
   await ensureSchema();
 
   if (getDbMode() === "local_json") {
     const store = readLocalStore();
     const targets = [...store.targets].sort((a, b) => b.id - a.id);
-    const runs = [...store.runs].sort((a, b) => b.id - a.id).slice(0, 15);
+    const runs = [...store.runs].sort((a, b) => b.id - a.id).slice(0, 50);
     const activeRun = runs[0] ?? null;
     const results = activeRun
       ? store.results.filter((res) => res.run_id === activeRun.id)
       : [];
+    const recentResults = [...store.results]
+      .sort((a, b) => b.id - a.id)
+      .slice(0, 250);
     const savedLists = [...(store.savedLists || [])].sort(
       (a, b) => b.id - a.id
     );
     const alertEmail =
       store.alertEmail || process.env.ALERT_EMAIL_TO?.trim() || "";
-    return { targets, runs, activeRun, results, savedLists, alertEmail };
+    const perfThresholdMs = store.perfThresholdMs ?? 2500;
+    return {
+      targets,
+      runs,
+      activeRun,
+      results,
+      recentResults,
+      savedLists,
+      alertEmail,
+      perfThresholdMs,
+    };
   }
 
-  const [targetsRes, runsRes, emailRes, listsRes] = await tursoPipeline([
-    { sql: `SELECT * FROM targets ORDER BY id DESC` },
-    { sql: `SELECT * FROM crawl_runs ORDER BY id DESC LIMIT 15` },
-    { sql: `SELECT value FROM settings WHERE key = 'alert_email' LIMIT 1` },
-    { sql: `SELECT * FROM saved_lists ORDER BY id DESC` },
-  ]);
+  const [targetsRes, runsRes, settingsRes, listsRes, recentResultsRes] =
+    await tursoPipeline([
+      { sql: `SELECT * FROM targets ORDER BY id DESC` },
+      { sql: `SELECT * FROM crawl_runs ORDER BY id DESC LIMIT 50` },
+      { sql: `SELECT key, value FROM settings` },
+      { sql: `SELECT * FROM saved_lists ORDER BY id DESC` },
+      { sql: `SELECT * FROM crawl_results ORDER BY id DESC LIMIT 250` },
+    ]);
 
   const targets = targetsRes.rows.map((r) =>
     normalizeTarget(r as unknown as Partial<CrawlTarget>)
   );
   const runs = runsRes.rows.map(mapRunRow);
   const activeRun = runs[0] ?? null;
-  const dbEmail = emailRes.rows[0]?.value ? String(emailRes.rows[0].value) : "";
+
+  const settingsMap = new Map<string, string>();
+  for (const row of settingsRes.rows) {
+    if (row.key) settingsMap.set(String(row.key), String(row.value ?? ""));
+  }
+  const dbEmail = settingsMap.get("alert_email") || "";
   const alertEmail = dbEmail || process.env.ALERT_EMAIL_TO?.trim() || "";
+  const rawThreshold = Number(settingsMap.get("perf_threshold_ms") || "2500");
+  const perfThresholdMs =
+    Number.isFinite(rawThreshold) && rawThreshold >= 200 ? rawThreshold : 2500;
+
   const savedLists: SavedLinkList[] = listsRes.rows.map((r) => ({
     id: Number(r.id),
     name: String(r.name),
@@ -584,16 +692,23 @@ export async function getDashboardSnapshot(): Promise<{
     created_at: String(r.created_at),
   }));
 
-  let results: CrawlResultRecord[] = [];
-  if (activeRun) {
-    const resRows = await tursoExecute(
-      `SELECT * FROM crawl_results WHERE run_id = ? ORDER BY id ASC`,
-      [activeRun.id]
-    );
-    results = resRows.rows.map(mapResultRow);
-  }
+  const recentResults = recentResultsRes.rows.map(mapResultRow);
+  const results = activeRun
+    ? recentResults
+        .filter((res) => res.run_id === activeRun.id)
+        .sort((a, b) => a.id - b.id)
+    : [];
 
-  return { targets, runs, activeRun, results, savedLists, alertEmail };
+  return {
+    targets,
+    runs,
+    activeRun,
+    results,
+    recentResults,
+    savedLists,
+    alertEmail,
+    perfThresholdMs,
+  };
 }
 
 export async function listSavedLists(): Promise<SavedLinkList[]> {
@@ -685,6 +800,35 @@ export async function setAlertEmail(email: string): Promise<void> {
   );
 }
 
+export async function getPerfThresholdMs(): Promise<number> {
+  await ensureSchema();
+  if (getDbMode() === "local_json") {
+    const store = readLocalStore();
+    return store.perfThresholdMs ?? 2500;
+  }
+  const res = await tursoExecute(
+    `SELECT value FROM settings WHERE key = 'perf_threshold_ms' LIMIT 1`
+  );
+  const raw = Number(res.rows[0]?.value || "2500");
+  return Number.isFinite(raw) && raw >= 200 ? raw : 2500;
+}
+
+export async function setPerfThresholdMs(ms: number): Promise<void> {
+  await ensureSchema();
+  const clamped = Math.max(200, Math.min(30000, Math.round(ms)));
+  if (getDbMode() === "local_json") {
+    const store = readLocalStore();
+    store.perfThresholdMs = clamped;
+    writeLocalStore(store);
+    return;
+  }
+  await tursoExecute(
+    `INSERT INTO settings (key, value) VALUES ('perf_threshold_ms', ?)
+     ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
+    [String(clamped)]
+  );
+}
+
 export async function listTargets(onlyEnabled = false): Promise<CrawlTarget[]> {
   await ensureSchema();
 
@@ -742,6 +886,7 @@ function toTargetInputSnapshot(
     return {
       name: t.name,
       url: t.url,
+      category: t.category,
       expected_statuses: t.expected_statuses,
       check_buttons: t.check_buttons === 1,
       check_same_button_link: t.check_same_button_link === 1,
@@ -758,6 +903,7 @@ function toTargetInputSnapshot(
   return {
     name: c.name.trim(),
     url: c.url.trim(),
+    category: inferCategoryFromUrl(c.url, c.category),
     expected_statuses: (c.expected_statuses || "200,201").trim(),
     check_buttons: c.check_buttons !== false,
     check_same_button_link: c.check_same_button_link !== false,
@@ -816,12 +962,14 @@ export async function createTargetsBulk(
     for (const input of uniqueInputs) {
       const key = normalizeUrlKey(input.url);
       const existingIdx = existingByUrl.get(key);
+      const category = inferCategoryFromUrl(input.url, input.category);
       if (existingIdx !== undefined) {
         const existing = store.targets[existingIdx];
         store.targets[existingIdx] = normalizeTarget({
           ...existing,
           name: input.name.trim(),
           url: input.url.trim(),
+          category: input.category ? category : existing.category,
           expected_statuses: (input.expected_statuses || "200,201").trim(),
           check_buttons: input.check_buttons === false ? 0 : 1,
           check_same_button_link:
@@ -843,6 +991,7 @@ export async function createTargetsBulk(
             id,
             name: input.name.trim(),
             url: input.url.trim(),
+            category,
             expected_statuses: (input.expected_statuses || "200,201").trim(),
             check_buttons: input.check_buttons === false ? 0 : 1,
             check_same_button_link:
@@ -919,12 +1068,16 @@ export async function createTargetsBulk(
 
   uniqueInputs.forEach((input, idx) => {
     const existing = existingByUrl.get(normalizeUrlKey(input.url));
+    const category = inferCategoryFromUrl(
+      input.url,
+      input.category || existing?.category
+    );
     if (existing) {
       existingIdsByStatementIdx.set(idx, existing.id);
       statements.push({
         sql: `
           UPDATE targets SET
-            name = ?, url = ?, expected_statuses = ?,
+            name = ?, url = ?, category = ?, expected_statuses = ?,
             check_buttons = ?, check_same_button_link = ?,
             expected_button_link = ?, button_selector = ?,
             check_timers = ?, timer_selector = ?,
@@ -935,6 +1088,7 @@ export async function createTargetsBulk(
         args: [
           input.name.trim(),
           input.url.trim(),
+          category,
           (input.expected_statuses || "200,201").trim(),
           input.check_buttons === false ? 0 : 1,
           input.check_same_button_link === false ? 0 : 1,
@@ -952,15 +1106,16 @@ export async function createTargetsBulk(
       statements.push({
         sql: `
           INSERT INTO targets (
-            name, url, expected_statuses,
+            name, url, category, expected_statuses,
             check_buttons, check_same_button_link, expected_button_link, button_selector,
             check_timers, timer_selector,
             check_payment_links, payment_selector, required_text, enabled
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)
         `,
         args: [
           input.name.trim(),
           input.url.trim(),
+          category,
           (input.expected_statuses || "200,201").trim(),
           input.check_buttons === false ? 0 : 1,
           input.check_same_button_link === false ? 0 : 1,
@@ -1015,6 +1170,61 @@ export async function createTargetsBulk(
   return ids;
 }
 
+export async function getTargetsByIds(ids: number[]): Promise<CrawlTarget[]> {
+  if (ids.length === 0) return [];
+  const all = await listTargets(false);
+  const idSet = new Set(ids);
+  return all.filter((t) => idSet.has(t.id));
+}
+
+export async function bulkUpdateTargets(params: {
+  ids: number[];
+  action: "pause" | "resume" | "delete" | "assign_category";
+  category?: TargetCategory;
+}): Promise<void> {
+  const cleanIds = params.ids.filter((id) => Number.isInteger(id) && id > 0);
+  if (cleanIds.length === 0) return;
+  await ensureSchema();
+  const idSet = new Set(cleanIds);
+
+  if (getDbMode() === "local_json") {
+    const store = readLocalStore();
+    if (params.action === "delete") {
+      store.targets = store.targets.filter((t) => !idSet.has(t.id));
+    } else if (params.action === "pause" || params.action === "resume") {
+      const enabled = params.action === "resume" ? 1 : 0;
+      store.targets = store.targets.map((t) =>
+        idSet.has(t.id) ? { ...t, enabled } : t
+      );
+    } else if (params.action === "assign_category" && params.category) {
+      store.targets = store.targets.map((t) =>
+        idSet.has(t.id) ? { ...t, category: params.category! } : t
+      );
+    }
+    writeLocalStore(store);
+    return;
+  }
+
+  const placeholders = cleanIds.map(() => "?").join(", ");
+  if (params.action === "delete") {
+    await tursoExecute(
+      `DELETE FROM targets WHERE id IN (${placeholders})`,
+      cleanIds
+    );
+  } else if (params.action === "pause" || params.action === "resume") {
+    const enabled = params.action === "resume" ? 1 : 0;
+    await tursoExecute(
+      `UPDATE targets SET enabled = ? WHERE id IN (${placeholders})`,
+      [enabled, ...cleanIds]
+    );
+  } else if (params.action === "assign_category" && params.category) {
+    await tursoExecute(
+      `UPDATE targets SET category = ? WHERE id IN (${placeholders})`,
+      [params.category, ...cleanIds]
+    );
+  }
+}
+
 export async function updateTarget(
   id: number,
   updates: Partial<CreateTargetInput> & { enabled?: boolean }
@@ -1029,6 +1239,7 @@ export async function updateTarget(
         ...t,
         name: updates.name !== undefined ? updates.name : t.name,
         url: updates.url !== undefined ? updates.url : t.url,
+        category: updates.category !== undefined ? updates.category : t.category,
         expected_statuses:
           updates.expected_statuses !== undefined
             ? updates.expected_statuses
@@ -1095,7 +1306,7 @@ export async function updateTarget(
   await tursoExecute(
     `
       UPDATE targets SET
-        name = ?, url = ?, expected_statuses = ?,
+        name = ?, url = ?, category = ?, expected_statuses = ?,
         check_buttons = ?, check_same_button_link = ?,
         expected_button_link = ?, button_selector = ?,
         check_timers = ?, timer_selector = ?,
@@ -1106,6 +1317,7 @@ export async function updateTarget(
     [
       (updates.name ?? existing.name).trim(),
       (updates.url ?? existing.url).trim(),
+      updates.category ?? existing.category,
       (updates.expected_statuses ?? existing.expected_statuses).trim(),
       updates.check_buttons !== undefined
         ? updates.check_buttons
@@ -1225,8 +1437,8 @@ export async function saveCrawlResultsBulk(
           run_id, target_id, target_name, url, page_loaded, status_code, expected_ok,
           overall_status, response_time_ms, final_url,
           console_errors_json, failed_requests_json, buttons_json,
-          timer_json, payment_links_json, meta_json, error_messages_json
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          timer_json, payment_links_json, meta_json, performance_json, error_messages_json
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `,
       args: [
         result.run_id,
@@ -1245,6 +1457,7 @@ export async function saveCrawlResultsBulk(
         JSON.stringify(result.timer),
         JSON.stringify(result.payment_links),
         JSON.stringify(result.meta),
+        JSON.stringify(result.performance),
         JSON.stringify(result.error_messages),
       ],
     }))
@@ -1297,6 +1510,19 @@ export async function listRecentRuns(limit = 15): Promise<CrawlRunRecord[]> {
     [limit]
   );
   return res.rows.map(mapRunRow);
+}
+
+export async function listRecentResults(limit = 250): Promise<CrawlResultRecord[]> {
+  await ensureSchema();
+  if (getDbMode() === "local_json") {
+    const store = readLocalStore();
+    return [...store.results].sort((a, b) => b.id - a.id).slice(0, limit);
+  }
+  const res = await tursoExecute(
+    `SELECT * FROM crawl_results ORDER BY id DESC LIMIT ?`,
+    [limit]
+  );
+  return res.rows.map(mapResultRow);
 }
 
 export async function getRunWithResults(runId?: number): Promise<{

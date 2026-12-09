@@ -1,9 +1,10 @@
 import { NextResponse } from "next/server";
-import { createTargetsBulk } from "@/lib/db";
-import type { CreateTargetInput } from "@/types/crawler";
+import { bulkUpdateTargets, createTargetsBulk } from "@/lib/db";
+import type { CreateTargetInput, TargetCategory } from "@/types/crawler";
 
 interface BulkRequestBody {
   rawLinks?: string;
+  category?: TargetCategory;
   expected_statuses?: string;
   check_buttons?: boolean;
   check_same_button_link?: boolean;
@@ -62,6 +63,7 @@ export async function POST(request: Request) {
         validTargets.push({
           name,
           url: parsed.toString(),
+          category: body.category,
           expected_statuses: body.expected_statuses || "200,201",
           check_buttons: body.check_buttons ?? true,
           check_same_button_link: body.check_same_button_link ?? true,
@@ -97,6 +99,35 @@ export async function POST(request: Request) {
   } catch (err) {
     const message =
       err instanceof Error ? err.message : "Failed to add bulk targets";
+    return NextResponse.json({ error: message }, { status: 500 });
+  }
+}
+
+export async function PATCH(request: Request) {
+  try {
+    const body = (await request.json()) as {
+      ids?: number[];
+      action?: "pause" | "resume" | "delete" | "assign_category";
+      category?: TargetCategory;
+    };
+
+    if (!Array.isArray(body.ids) || body.ids.length === 0 || !body.action) {
+      return NextResponse.json(
+        { error: "Provide target ids and a valid bulk action." },
+        { status: 400 }
+      );
+    }
+
+    await bulkUpdateTargets({
+      ids: body.ids,
+      action: body.action,
+      category: body.category,
+    });
+
+    return NextResponse.json({ ok: true, updatedCount: body.ids.length });
+  } catch (err) {
+    const message =
+      err instanceof Error ? err.message : "Failed bulk target update";
     return NextResponse.json({ error: message }, { status: 500 });
   }
 }

@@ -16,8 +16,10 @@ async function DashboardLoader() {
   let runs: CrawlRunRecord[] = [];
   let activeRun: CrawlRunRecord | null = null;
   let results: CrawlResultRecord[] = [];
+  let recentResults: CrawlResultRecord[] = [];
   let savedLists: SavedLinkList[] = [];
   let alertEmail = "";
+  let perfThresholdMs = 2500;
   let initialError: string | null = null;
 
   try {
@@ -26,8 +28,10 @@ async function DashboardLoader() {
     runs = snap.runs;
     activeRun = snap.activeRun;
     results = snap.results;
+    recentResults = snap.recentResults;
     savedLists = snap.savedLists;
     alertEmail = snap.alertEmail;
+    perfThresholdMs = snap.perfThresholdMs;
   } catch (err) {
     initialError =
       err instanceof Error
@@ -44,8 +48,10 @@ async function DashboardLoader() {
       initialRuns={runs}
       initialActiveRun={activeRun}
       initialResults={results}
+      initialRecentResults={recentResults}
       initialSavedLists={savedLists}
       initialAlertEmail={alertEmail}
+      initialPerfThresholdMs={perfThresholdMs}
       initialError={initialError}
       isVercelWithoutTurso={isVercelWithoutTurso}
       emailProvider={getEmailProviderName()}

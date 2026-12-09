@@ -13,9 +13,14 @@ async function main() {
   const targetIdEnv = process.env.CRAWL_TARGET_ID
     ? Number(process.env.CRAWL_TARGET_ID)
     : undefined;
+  const targetIdsEnv = process.env.CRAWL_TARGET_IDS
+    ? process.env.CRAWL_TARGET_IDS.split(",")
+        .map((n) => Number(n.trim()))
+        .filter((n) => Number.isInteger(n) && n > 0)
+    : undefined;
   console.log(`Starting QA Web Crawler (trigger: ${trigger})...`);
 
-  const summary = await runFullCrawl(trigger, targetIdEnv);
+  const summary = await runFullCrawl(trigger, targetIdEnv, targetIdsEnv);
   console.log(
     `\nCrawl Run #${summary.runId} completed: ${summary.passedCount} passed/warning, ${summary.failedCount} failed.`
   );

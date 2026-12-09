@@ -1,12 +1,13 @@
 import type { Metadata } from "next";
 import Link from "next/link";
+import { Activity, Cloud, LayoutDashboard } from "lucide-react";
 import { ThemeToggle } from "@/components/ThemeToggle";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "WebQA Crawler | Automated Webpage, Button-Link & Payment Monitor",
+  title: "WebQA Studio (AstroCrawler) | Website QA & Uptime Monitoring",
   description:
-    "Next.js + Playwright + Turso + GitHub Actions crawler for HTTP errors, button link matching, countdown timers, SEO checks, and payment links.",
+    "Automated Playwright website monitoring for HTTP errors, SEO hygiene, Web Performance, button link consistency, countdown timers, and payment links.",
 };
 
 const themeInitScript = `(function(){try{var t=localStorage.getItem('webqa_theme');var d=t==='dark'||(!t&&window.matchMedia('(prefers-color-scheme: dark)').matches);if(d)document.documentElement.classList.add('dark');}catch(e){}})();`;
@@ -17,36 +18,46 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
       <head>
         <script dangerouslySetInnerHTML={{ __html: themeInitScript }} />
       </head>
-      <body className="flex min-h-full flex-col bg-slate-50 text-slate-900 dark:bg-[#090d16] dark:text-slate-100">
-        <header className="sticky top-0 z-40 border-b border-slate-200/80 bg-white/90 backdrop-blur-md dark:border-slate-800 dark:bg-slate-900/90">
-          <div className="mx-auto flex h-16 max-w-7xl items-center justify-between px-4 sm:px-6">
-            <Link
-              href="/"
-              className="flex items-center gap-2.5 text-base font-bold tracking-tight text-slate-900 dark:text-white"
-            >
-              <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-gradient-to-br from-slate-900 to-indigo-700 text-xs font-extrabold text-white shadow-sm dark:from-indigo-500 dark:to-purple-600">
-                QA
-              </span>
-              <div>
-                <span className="block leading-none">WebQA Studio</span>
-                <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
-                  2x Daily Cloud Monitor
-                </span>
-              </div>
-            </Link>
-
-            <nav className="flex items-center gap-1.5 sm:gap-2 text-xs sm:text-sm font-medium">
+      <body className="flex min-h-full flex-col bg-[var(--bg-canvas)] text-[var(--text-primary)]">
+        <header className="sticky top-0 z-40 border-b border-[var(--border-subtle)] bg-[var(--bg-surface)]/90 backdrop-blur-md">
+          <div className="flex h-14 w-full items-center justify-between px-4 sm:px-6">
+            <div className="flex items-center gap-3">
               <Link
                 href="/"
-                className="rounded-lg px-3 py-1.5 text-slate-700 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-300 dark:hover:bg-slate-800 dark:hover:text-white"
+                className="flex items-center gap-2.5 text-sm font-semibold tracking-tight text-[var(--text-primary)]"
               >
-                Dashboard
+                <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-[#7047F5] text-white shadow-xs">
+                  <Activity className="h-4 w-4" />
+                </span>
+                <div>
+                  <span className="block leading-none font-bold">
+                    WebQA Studio
+                  </span>
+                  <span className="text-[11px] font-medium text-[var(--text-secondary)]">
+                    AstroCrawler Monitor
+                  </span>
+                </div>
+              </Link>
+              <span className="hidden md:inline-flex items-center gap-1.5 rounded-full border border-[#10B981]/30 bg-[#10B981]/10 px-2.5 py-0.5 text-[11px] font-medium text-[#10B981]">
+                <span className="h-1.5 w-1.5 rounded-full bg-[#10B981]" />
+                System Operational
+              </span>
+            </div>
+
+            <nav className="flex items-center gap-2 text-xs font-medium">
+              <Link
+                href="/"
+                className="inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-[var(--text-secondary)] transition hover:bg-[var(--bg-surface-secondary)] hover:text-[var(--text-primary)]"
+              >
+                <LayoutDashboard className="h-3.5 w-3.5" />
+                <span>Dashboard</span>
               </Link>
               <Link
                 href="/setup"
-                className="rounded-lg bg-slate-100 px-3 py-1.5 text-slate-800 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+                className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface-secondary)] px-3 py-1.5 text-[var(--text-primary)] transition hover:border-[#7047F5]/50"
               >
-                Cloud Setup
+                <Cloud className="h-3.5 w-3.5 text-[#7047F5]" />
+                <span>Cloud Setup</span>
               </Link>
               <ThemeToggle />
             </nav>
@@ -55,9 +66,9 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
 
         <main className="flex-1">{children}</main>
 
-        <footer className="border-t border-slate-200 bg-white py-5 text-center text-xs text-slate-500 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-400">
-          WebQA Studio • Next.js + Playwright + Turso + GitHub Actions (2x Daily)
-          + Resend / Gmail
+        <footer className="border-t border-[var(--border-subtle)] bg-[var(--bg-surface)] py-3.5 text-center text-xs text-[var(--text-secondary)]">
+          WebQA Studio (AstroCrawler) • Next.js + Playwright + Turso Cloud +
+          GitHub Actions (2x Daily) + SMTP / Resend
         </footer>
       </body>
     </html>
