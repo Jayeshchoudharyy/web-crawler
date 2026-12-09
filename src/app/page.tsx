@@ -60,16 +60,16 @@ export default function HomePage() {
     <Suspense
       fallback={
         <div className="mx-auto max-w-6xl space-y-4 px-4 py-12 sm:px-6">
-          <div className="h-12 w-1/3 animate-pulse rounded-xl bg-slate-200" />
+          <div className="h-12 w-1/3 animate-pulse rounded-xl bg-slate-200 dark:bg-slate-800" />
           <div className="grid gap-4 sm:grid-cols-4">
             {Array.from({ length: 4 }).map((_, i) => (
               <div
                 key={i}
-                className="h-28 animate-pulse rounded-2xl bg-slate-200"
+                className="h-28 animate-pulse rounded-2xl bg-slate-200 dark:bg-slate-800"
               />
             ))}
           </div>
-          <div className="h-72 animate-pulse rounded-2xl bg-slate-200" />
+          <div className="h-72 animate-pulse rounded-2xl bg-slate-200 dark:bg-slate-800" />
         </div>
       }
     >

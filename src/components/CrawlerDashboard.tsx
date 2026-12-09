@@ -701,15 +701,15 @@ export function CrawlerDashboard({
   return (
     <div className="mx-auto max-w-7xl space-y-6 px-4 py-8 sm:px-6">
       {/* Hero Header Bar */}
-      <div className="rounded-3xl border border-slate-200 bg-white p-6 shadow-xs">
+      <div className="rounded-3xl border border-slate-200 bg-white p-6 shadow-xs dark:border-slate-800 dark:bg-slate-900">
         <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
           <div>
             <div className="flex flex-wrap items-center gap-2">
               <span
                 className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs font-semibold ${
                   dbMode === "turso"
-                    ? "bg-emerald-50 text-emerald-800 ring-1 ring-emerald-200"
-                    : "bg-slate-100 text-slate-700"
+                    ? "bg-emerald-50 text-emerald-800 ring-1 ring-emerald-200 dark:bg-emerald-950/60 dark:text-emerald-300 dark:ring-emerald-800"
+                    : "bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300"
                 }`}
               >
                 <span
@@ -722,8 +722,8 @@ export function CrawlerDashboard({
               <span
                 className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ${
                   emailProvider !== "none"
-                    ? "bg-emerald-50 text-emerald-800 ring-1 ring-emerald-200"
-                    : "bg-amber-50 text-amber-800 ring-1 ring-amber-200"
+                    ? "bg-emerald-50 text-emerald-800 ring-1 ring-emerald-200 dark:bg-emerald-950/60 dark:text-emerald-300 dark:ring-emerald-800"
+                    : "bg-amber-50 text-amber-800 ring-1 ring-amber-200 dark:bg-amber-950/60 dark:text-amber-300 dark:ring-amber-800"
                 }`}
               >
                 Email:{" "}
@@ -733,21 +733,21 @@ export function CrawlerDashboard({
                     ? "Resend Ready"
                     : "Configure Email"}
               </span>
-              <span className="rounded-full bg-indigo-50 px-2.5 py-0.5 text-xs font-semibold text-indigo-800 ring-1 ring-indigo-200">
-                Schedule: 2x Daily (09:53 AM & PM IST)
+              <span className="rounded-full bg-indigo-50 px-2.5 py-0.5 text-xs font-semibold text-indigo-800 ring-1 ring-indigo-200 dark:bg-indigo-950/60 dark:text-indigo-300 dark:ring-indigo-800">
+                Schedule: 2x Daily (09:53 AM &amp; PM IST)
               </span>
               {telegramConfigured && (
-                <span className="rounded-full bg-sky-50 px-2.5 py-0.5 text-xs font-semibold text-sky-800 ring-1 ring-sky-200">
+                <span className="rounded-full bg-sky-50 px-2.5 py-0.5 text-xs font-semibold text-sky-800 ring-1 ring-sky-200 dark:bg-sky-950/60 dark:text-sky-300 dark:ring-sky-800">
                   Telegram Active
                 </span>
               )}
             </div>
 
-            <h1 className="mt-3 text-2xl font-bold tracking-tight text-slate-900 sm:text-3xl">
-              WebQA Crawler & Monitoring Studio
+            <h1 className="mt-3 text-2xl font-bold tracking-tight text-slate-900 dark:text-white sm:text-3xl">
+              WebQA Crawler &amp; Monitoring Studio
             </h1>
-            <p className="mt-1 text-sm text-slate-600">
-              Monitor page loading & HTTP errors, button link consistency,
+            <p className="mt-1 text-sm text-slate-600 dark:text-slate-400">
+              Monitor page loading &amp; HTTP errors, button link consistency,
               countdown timers, SEO tags, and payment links.
             </p>
           </div>
@@ -756,7 +756,7 @@ export function CrawlerDashboard({
             <button
               type="button"
               onClick={() => refreshData(activeRun?.id)}
-              className="rounded-full border border-slate-300 bg-white px-4 py-2.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
+              className="rounded-full border border-slate-300 bg-white px-4 py-2.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700 cursor-pointer"
             >
               Refresh
             </button>
@@ -764,7 +764,7 @@ export function CrawlerDashboard({
               type="button"
               onClick={() => handleRunCrawl()}
               disabled={crawling}
-              className="inline-flex items-center gap-2 rounded-full bg-gradient-to-r from-slate-900 to-indigo-800 px-6 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:opacity-95 disabled:opacity-60 cursor-pointer"
+              className="inline-flex items-center gap-2 rounded-full bg-gradient-to-r from-slate-900 to-indigo-800 px-6 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:opacity-95 disabled:opacity-60 dark:from-indigo-600 dark:to-purple-600 cursor-pointer"
             >
               {crawling && (
                 <span className="h-2 w-2 animate-ping rounded-full bg-emerald-400" />
@@ -775,7 +775,7 @@ export function CrawlerDashboard({
         </div>
 
         {/* Navigation Tabs */}
-        <div className="mt-6 flex flex-wrap gap-2 border-t border-slate-100 pt-4">
+        <div className="mt-6 flex flex-wrap gap-2 border-t border-slate-100 pt-4 dark:border-slate-800">
           {[
             {
               id: "overview" as const,
@@ -796,8 +796,8 @@ export function CrawlerDashboard({
               onClick={() => setActiveTab(tab.id)}
               className={`rounded-full px-4 py-2 text-xs font-semibold transition cursor-pointer ${
                 activeTab === tab.id
-                  ? "bg-slate-900 text-white shadow-xs"
-                  : "bg-slate-100 text-slate-700 hover:bg-slate-200"
+                  ? "bg-slate-900 text-white shadow-xs dark:bg-indigo-600"
+                  : "bg-slate-100 text-slate-700 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700"
               }`}
             >
               {tab.label}
@@ -810,8 +810,8 @@ export function CrawlerDashboard({
         <div
           className={`flex items-center justify-between gap-4 rounded-2xl border px-4 py-3 text-sm ${
             banner.type === "success"
-              ? "border-emerald-200 bg-emerald-50 text-emerald-900"
-              : "border-rose-200 bg-rose-50 text-rose-900"
+              ? "border-emerald-200 bg-emerald-50 text-emerald-900 dark:border-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-200"
+              : "border-rose-200 bg-rose-50 text-rose-900 dark:border-rose-800 dark:bg-rose-950/60 dark:text-rose-200"
           }`}
         >
           <span>{banner.text}</span>
@@ -827,36 +827,38 @@ export function CrawlerDashboard({
 
       {/* KPI Cards */}
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-5">
-        <div className="rounded-2xl border border-slate-200 bg-white p-4">
-          <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+        <div className="rounded-2xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
+          <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
             Monitored Links
           </p>
-          <p className="mt-1.5 text-2xl font-bold text-slate-900">
+          <p className="mt-1.5 text-2xl font-bold text-slate-900 dark:text-white">
             {targets.filter((t) => t.enabled === 1).length}
-            <span className="ml-1 text-xs font-normal text-slate-500">
+            <span className="ml-1 text-xs font-normal text-slate-500 dark:text-slate-400">
               / {targets.length} active
             </span>
           </p>
         </div>
 
-        <div className="rounded-2xl border border-slate-200 bg-white p-4">
-          <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+        <div className="rounded-2xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
+          <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
             Pass Rate (Last Run)
           </p>
           <div className="mt-1.5 flex items-baseline justify-between">
             <p
               className={`text-2xl font-bold ${
-                passRate === 100 ? "text-emerald-600" : "text-amber-600"
+                passRate === 100
+                  ? "text-emerald-600 dark:text-emerald-400"
+                  : "text-amber-600 dark:text-amber-400"
               }`}
             >
               {passRate}%
             </p>
-            <span className="text-xs text-slate-500">
+            <span className="text-xs text-slate-500 dark:text-slate-400">
               {results.filter((r) => r.overall_status !== "fail").length}/
               {results.length}
             </span>
           </div>
-          <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-slate-100">
+          <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-slate-100 dark:bg-slate-800">
             <div
               className={`h-full rounded-full ${
                 passRate === 100 ? "bg-emerald-500" : "bg-amber-500"
@@ -866,36 +868,42 @@ export function CrawlerDashboard({
           </div>
         </div>
 
-        <div className="rounded-2xl border border-slate-200 bg-white p-4">
-          <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+        <div className="rounded-2xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
+          <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
             Avg Response Speed
           </p>
-          <p className="mt-1.5 text-2xl font-bold text-slate-900">
+          <p className="mt-1.5 text-2xl font-bold text-slate-900 dark:text-white">
             {avgResponseMs}
-            <span className="ml-1 text-xs font-normal text-slate-500">ms</span>
+            <span className="ml-1 text-xs font-normal text-slate-500 dark:text-slate-400">
+              ms
+            </span>
           </p>
         </div>
 
-        <div className="rounded-2xl border border-slate-200 bg-white p-4">
-          <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+        <div className="rounded-2xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
+          <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
             Mismatched Buttons
           </p>
           <p
             className={`mt-1.5 text-2xl font-bold ${
-              mismatchedButtonsCount > 0 ? "text-rose-600" : "text-emerald-600"
+              mismatchedButtonsCount > 0
+                ? "text-rose-600 dark:text-rose-400"
+                : "text-emerald-600 dark:text-emerald-400"
             }`}
           >
             {mismatchedButtonsCount}
           </p>
         </div>
 
-        <div className="rounded-2xl border border-slate-200 bg-white p-4">
-          <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+        <div className="rounded-2xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
+          <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
             Broken Payments
           </p>
           <p
             className={`mt-1.5 text-2xl font-bold ${
-              brokenPaymentsCount > 0 ? "text-rose-600" : "text-emerald-600"
+              brokenPaymentsCount > 0
+                ? "text-rose-600 dark:text-rose-400"
+                : "text-emerald-600 dark:text-emerald-400"
             }`}
           >
             {brokenPaymentsCount}
@@ -907,20 +915,20 @@ export function CrawlerDashboard({
       {/* TAB 1: OVERVIEW & CRAWL RESULTS                                     */}
       {/* =================================================================== */}
       {activeTab === "overview" && (
-        <section className="space-y-4 rounded-3xl border border-slate-200 bg-white p-6 shadow-xs">
+        <section className="space-y-4 rounded-3xl border border-slate-200 bg-white p-6 shadow-xs dark:border-slate-800 dark:bg-slate-900">
           {/* Controls Row */}
-          <div className="flex flex-col gap-4 border-b border-slate-200 pb-4 lg:flex-row lg:items-center lg:justify-between">
+          <div className="flex flex-col gap-4 border-b border-slate-200 pb-4 dark:border-slate-800 lg:flex-row lg:items-center lg:justify-between">
             <div>
-              <h2 className="text-lg font-bold text-slate-900">
+              <h2 className="text-lg font-bold text-slate-900 dark:text-white">
                 Crawl Inspection Report
               </h2>
               {activeRun ? (
-                <p className="text-xs text-slate-500">
+                <p className="text-xs text-slate-500 dark:text-slate-400">
                   Run #{activeRun.id} • Trigger: {activeRun.trigger_source} •{" "}
                   {activeRun.started_at}
                 </p>
               ) : (
-                <p className="text-xs text-slate-500">
+                <p className="text-xs text-slate-500 dark:text-slate-400">
                   No crawls yet. Click &quot;Run Crawl Now&quot; to inspect all
                   links.
                 </p>
@@ -932,7 +940,7 @@ export function CrawlerDashboard({
                 <select
                   value={activeRun?.id || ""}
                   onChange={(e) => refreshData(Number(e.target.value))}
-                  className="rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-800"
+                  className="rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-800 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
                 >
                   {runs.map((r) => (
                     <option key={r.id} value={r.id}>
@@ -946,7 +954,7 @@ export function CrawlerDashboard({
                 type="button"
                 disabled={results.length === 0}
                 onClick={() => handleExportResults("csv")}
-                className="rounded-xl border border-slate-300 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-40 cursor-pointer"
+                className="rounded-xl border border-slate-300 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-40 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800 cursor-pointer"
               >
                 Export CSV
               </button>
@@ -954,7 +962,7 @@ export function CrawlerDashboard({
                 type="button"
                 disabled={results.length === 0}
                 onClick={() => handleExportResults("json")}
-                className="rounded-xl border border-slate-300 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-40 cursor-pointer"
+                className="rounded-xl border border-slate-300 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-40 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800 cursor-pointer"
               >
                 Export JSON
               </button>
@@ -987,8 +995,8 @@ export function CrawlerDashboard({
                   onClick={() => setResultFilter(f.id)}
                   className={`rounded-full px-3 py-1 text-xs font-semibold transition cursor-pointer ${
                     resultFilter === f.id
-                      ? "bg-slate-900 text-white"
-                      : "bg-slate-100 text-slate-700 hover:bg-slate-200"
+                      ? "bg-slate-900 text-white dark:bg-indigo-600"
+                      : "bg-slate-100 text-slate-700 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700"
                   }`}
                 >
                   {f.label}
@@ -1001,13 +1009,13 @@ export function CrawlerDashboard({
               value={resultSearch}
               onChange={(e) => setResultSearch(e.target.value)}
               placeholder="Filter results by URL, title, or HTTP code..."
-              className="w-full rounded-xl border border-slate-300 px-3.5 py-1.5 text-xs focus:border-slate-900 focus:outline-none sm:w-72"
+              className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-1.5 text-xs focus:border-slate-900 focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:placeholder:text-slate-400 sm:w-72"
             />
           </div>
 
           {/* Result Cards */}
           {filteredResults.length === 0 ? (
-            <div className="rounded-2xl border border-dashed border-slate-300 p-10 text-center text-sm text-slate-500">
+            <div className="rounded-2xl border border-dashed border-slate-300 p-10 text-center text-sm text-slate-500 dark:border-slate-700 dark:text-slate-400">
               No matching crawl results found.
             </div>
           ) : (
@@ -1021,10 +1029,10 @@ export function CrawlerDashboard({
                     key={rowKey}
                     className={`rounded-2xl border p-5 ${
                       r.overall_status === "fail"
-                        ? "border-rose-200 bg-rose-50/35"
+                        ? "border-rose-200 bg-rose-50/35 dark:border-rose-900/60 dark:bg-rose-950/20"
                         : r.overall_status === "warning"
-                          ? "border-amber-200 bg-amber-50/35"
-                          : "border-emerald-200 bg-emerald-50/25"
+                          ? "border-amber-200 bg-amber-50/35 dark:border-amber-900/60 dark:bg-amber-950/20"
+                          : "border-emerald-200 bg-emerald-50/25 dark:border-emerald-900/60 dark:bg-emerald-950/20"
                     }`}
                   >
                     <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
@@ -1044,8 +1052,8 @@ export function CrawlerDashboard({
                           <span
                             className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ${
                               r.page_loaded
-                                ? "bg-emerald-100 text-emerald-800"
-                                : "bg-rose-100 text-rose-800"
+                                ? "bg-emerald-100 text-emerald-800 dark:bg-emerald-950/80 dark:text-emerald-300"
+                                : "bg-rose-100 text-rose-800 dark:bg-rose-950/80 dark:text-rose-300"
                             }`}
                           >
                             {r.page_loaded ? "Page Loaded" : "Failed to Load"}
@@ -1053,39 +1061,39 @@ export function CrawlerDashboard({
                           <span
                             className={`rounded-full px-2.5 py-0.5 text-xs font-mono font-semibold ${
                               r.expected_ok
-                                ? "bg-white text-slate-800 ring-1 ring-slate-200"
-                                : "bg-rose-100 text-rose-800"
+                                ? "bg-white text-slate-800 ring-1 ring-slate-200 dark:bg-slate-800 dark:text-slate-200 dark:ring-slate-700"
+                                : "bg-rose-100 text-rose-800 dark:bg-rose-950/80 dark:text-rose-300"
                             }`}
                           >
                             HTTP {r.status_code ?? "ERR"}
                           </span>
-                          <span className="text-xs text-slate-500">
+                          <span className="text-xs text-slate-500 dark:text-slate-400">
                             {r.response_time_ms} ms
                           </span>
                           {r.meta?.redirected && (
-                            <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-medium text-amber-800">
+                            <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-medium text-amber-800 dark:bg-amber-950/80 dark:text-amber-300">
                               Redirected
                             </span>
                           )}
                           {r.meta?.hasNoindex && (
-                            <span className="rounded-full bg-rose-100 px-2 py-0.5 text-[11px] font-medium text-rose-800">
+                            <span className="rounded-full bg-rose-100 px-2 py-0.5 text-[11px] font-medium text-rose-800 dark:bg-rose-950/80 dark:text-rose-300">
                               NOINDEX
                             </span>
                           )}
                         </div>
-                        <h3 className="mt-2 text-base font-bold text-slate-900">
+                        <h3 className="mt-2 text-base font-bold text-slate-900 dark:text-white">
                           {r.target_name}
                         </h3>
                         <a
                           href={r.url}
                           target="_blank"
                           rel="noreferrer"
-                          className="text-xs text-indigo-700 hover:underline"
+                          className="text-xs text-indigo-700 hover:underline dark:text-indigo-400"
                         >
                           {r.url}
                         </a>
                         {r.meta?.title && (
-                          <p className="mt-0.5 text-[11px] text-slate-500">
+                          <p className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
                             Title: {r.meta.title}
                           </p>
                         )}
@@ -1095,7 +1103,7 @@ export function CrawlerDashboard({
                         type="button"
                         disabled={crawlingTargetId === r.target_id}
                         onClick={() => handleRunCrawl(r.target_id)}
-                        className="shrink-0 rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50 cursor-pointer"
+                        className="shrink-0 rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700 cursor-pointer"
                       >
                         {crawlingTargetId === r.target_id
                           ? "Testing..."
@@ -1104,7 +1112,7 @@ export function CrawlerDashboard({
                     </div>
 
                     {r.error_messages.length > 0 && (
-                      <ul className="mt-3 space-y-1 rounded-xl border border-rose-200 bg-white p-3 text-xs text-rose-800">
+                      <ul className="mt-3 space-y-1 rounded-xl border border-rose-200 bg-white p-3 text-xs text-rose-800 dark:border-rose-900/70 dark:bg-slate-900 dark:text-rose-300">
                         {r.error_messages.map((msg, idx) => (
                           <li key={idx}>• {msg}</li>
                         ))}
@@ -1114,9 +1122,9 @@ export function CrawlerDashboard({
                     {/* 4 Diagnostic Boxes */}
                     <div className="mt-4 grid gap-3 md:grid-cols-2 lg:grid-cols-4">
                       {/* Buttons Box */}
-                      <div className="rounded-xl border border-slate-200 bg-white p-3.5 text-xs">
+                      <div className="rounded-xl border border-slate-200 bg-white p-3.5 text-xs dark:border-slate-800 dark:bg-slate-900">
                         <div className="flex items-center justify-between">
-                          <p className="font-bold text-slate-900">
+                          <p className="font-bold text-slate-900 dark:text-white">
                             Button Same-Link
                           </p>
                           {r.buttons.buttonsFound.length > 0 && (
@@ -1128,7 +1136,7 @@ export function CrawlerDashboard({
                                   [rowKey]: !expandedBtns,
                                 }))
                               }
-                              className="text-[11px] font-semibold text-indigo-700 hover:underline cursor-pointer"
+                              className="text-[11px] font-semibold text-indigo-700 hover:underline dark:text-indigo-400 cursor-pointer"
                             >
                               {expandedBtns
                                 ? "Hide list"
@@ -1136,13 +1144,13 @@ export function CrawlerDashboard({
                             </button>
                           )}
                         </div>
-                        <p className="mt-1 text-slate-600">
+                        <p className="mt-1 text-slate-600 dark:text-slate-400">
                           Visible: {r.buttons.visible} • Disabled:{" "}
                           {r.buttons.disabled}
                         </p>
 
                         {r.buttons.sameLinkStatus === "all_matched" && (
-                          <div className="mt-2 rounded-lg bg-emerald-50 p-2 text-emerald-800">
+                          <div className="mt-2 rounded-lg bg-emerald-50 p-2 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300">
                             <p className="font-semibold">All buttons match</p>
                             <p className="mt-0.5 break-all font-mono text-[11px]">
                               {r.buttons.matchedLink}
@@ -1151,7 +1159,7 @@ export function CrawlerDashboard({
                         )}
 
                         {r.buttons.sameLinkStatus === "mismatched" && (
-                          <div className="mt-2 rounded-lg bg-rose-50 p-2 text-rose-800">
+                          <div className="mt-2 rounded-lg bg-rose-50 p-2 text-rose-800 dark:bg-rose-950/60 dark:text-rose-300">
                             <p className="font-semibold">Mismatched Links:</p>
                             <ul className="mt-1 space-y-1">
                               {r.buttons.mismatchedButtons.map((mb, idx) => (
@@ -1165,7 +1173,7 @@ export function CrawlerDashboard({
                         )}
 
                         {expandedBtns && (
-                          <ul className="mt-2 max-h-40 space-y-1 overflow-y-auto border-t border-slate-100 pt-2 text-[11px] text-slate-600">
+                          <ul className="mt-2 max-h-40 space-y-1 overflow-y-auto border-t border-slate-100 pt-2 text-[11px] text-slate-600 dark:border-slate-800 dark:text-slate-400">
                             {r.buttons.buttonsFound.map((b, idx) => (
                               <li key={idx} className="break-all">
                                 <strong>{b.name}</strong>: <code>{b.link}</code>
@@ -1176,36 +1184,44 @@ export function CrawlerDashboard({
                       </div>
 
                       {/* Timer Box */}
-                      <div className="rounded-xl border border-slate-200 bg-white p-3.5 text-xs">
-                        <p className="font-bold text-slate-900">Timer Check</p>
-                        <p className="mt-1 text-slate-600">
+                      <div className="rounded-xl border border-slate-200 bg-white p-3.5 text-xs dark:border-slate-800 dark:bg-slate-900">
+                        <p className="font-bold text-slate-900 dark:text-white">
+                          Timer Check
+                        </p>
+                        <p className="mt-1 text-slate-600 dark:text-slate-400">
                           Status:{" "}
-                          <strong className="uppercase">
+                          <strong className="uppercase text-slate-900 dark:text-slate-200">
                             {r.timer.status}
                           </strong>
                         </p>
-                        <p className="mt-1 text-slate-600">{r.timer.message}</p>
+                        <p className="mt-1 text-slate-600 dark:text-slate-400">
+                          {r.timer.message}
+                        </p>
                         {r.timer.initialText && (
-                          <p className="mt-1 font-mono text-[11px] text-slate-500">
+                          <p className="mt-1 font-mono text-[11px] text-slate-500 dark:text-slate-400">
                             {r.timer.initialText} → {r.timer.afterText}
                           </p>
                         )}
                       </div>
 
                       {/* Payment Links Box */}
-                      <div className="rounded-xl border border-slate-200 bg-white p-3.5 text-xs">
-                        <p className="font-bold text-slate-900">
+                      <div className="rounded-xl border border-slate-200 bg-white p-3.5 text-xs dark:border-slate-800 dark:bg-slate-900">
+                        <p className="font-bold text-slate-900 dark:text-white">
                           Payment Links ({r.payment_links.length})
                         </p>
                         {r.payment_links.length === 0 ? (
-                          <p className="mt-1 text-slate-500">None detected</p>
+                          <p className="mt-1 text-slate-500 dark:text-slate-400">
+                            None detected
+                          </p>
                         ) : (
                           <ul className="mt-1.5 space-y-1.5">
                             {r.payment_links.map((p, idx) => (
                               <li
                                 key={idx}
                                 className={
-                                  p.ok ? "text-emerald-700" : "text-rose-700"
+                                  p.ok
+                                    ? "text-emerald-700 dark:text-emerald-400"
+                                    : "text-rose-700 dark:text-rose-400"
                                 }
                               >
                                 <strong>{p.label}</strong> (
@@ -1218,18 +1234,18 @@ export function CrawlerDashboard({
                       </div>
 
                       {/* SEO & Content Box */}
-                      <div className="rounded-xl border border-slate-200 bg-white p-3.5 text-xs">
-                        <p className="font-bold text-slate-900">
-                          SEO, SSL & Content
+                      <div className="rounded-xl border border-slate-200 bg-white p-3.5 text-xs dark:border-slate-800 dark:bg-slate-900">
+                        <p className="font-bold text-slate-900 dark:text-white">
+                          SEO, SSL &amp; Content
                         </p>
-                        <ul className="mt-1.5 space-y-1 text-slate-600">
+                        <ul className="mt-1.5 space-y-1 text-slate-600 dark:text-slate-400">
                           <li>
                             HTTPS:{" "}
                             <strong
                               className={
                                 r.meta?.isHttps
-                                  ? "text-emerald-700"
-                                  : "text-rose-700"
+                                  ? "text-emerald-700 dark:text-emerald-400"
+                                  : "text-rose-700 dark:text-rose-400"
                               }
                             >
                               {r.meta?.isHttps ? "Secure" : "Not HTTPS"}
@@ -1249,8 +1265,8 @@ export function CrawlerDashboard({
                               <strong
                                 className={
                                   r.meta?.requiredTextMatched
-                                    ? "text-emerald-700"
-                                    : "text-rose-700"
+                                    ? "text-emerald-700 dark:text-emerald-400"
+                                    : "text-rose-700 dark:text-rose-400"
                                 }
                               >
                                 {r.meta?.requiredTextMatched
@@ -1265,7 +1281,7 @@ export function CrawlerDashboard({
 
                     {(r.console_errors.length > 0 ||
                       r.failed_requests.length > 0) && (
-                      <div className="mt-3 rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900">
+                      <div className="mt-3 rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900 dark:border-amber-900/60 dark:bg-amber-950/40 dark:text-amber-300">
                         <p className="font-semibold">
                           Runtime Console / Subrequest Warnings
                         </p>
@@ -1293,534 +1309,554 @@ export function CrawlerDashboard({
       {/* TAB 2: MANAGE LINKS & SAVED LINK FILES                              */}
       {/* =================================================================== */}
       {activeTab === "links" && (
-        <div className="grid gap-6 lg:grid-cols-12">
-          {/* Left: Add Links + File Import / Save */}
-          <form
-            onSubmit={handleAddTargets}
-            className="space-y-4 rounded-3xl border border-slate-200 bg-white p-6 shadow-xs lg:col-span-5"
+        <div className="space-y-4">
+          <button
+            type="button"
+            onClick={() => setActiveTab("overview")}
+            className="inline-flex items-center gap-1.5 rounded-full border border-slate-300 bg-white px-3.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800 cursor-pointer"
           >
-            <div className="flex items-center justify-between">
-              <h2 className="text-lg font-bold text-slate-900">
-                Add & Save Webpage Links
-              </h2>
-              <div className="inline-flex rounded-lg bg-slate-100 p-0.5 text-xs font-semibold">
-                <button
-                  type="button"
-                  onClick={() => setAddMode("bulk")}
-                  className={`rounded-md px-2.5 py-1 cursor-pointer ${
-                    addMode === "bulk"
-                      ? "bg-white text-slate-900 shadow-xs"
-                      : "text-slate-600"
-                  }`}
-                >
-                  Multiple Links
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setAddMode("single")}
-                  className={`rounded-md px-2.5 py-1 cursor-pointer ${
-                    addMode === "single"
-                      ? "bg-white text-slate-900 shadow-xs"
-                      : "text-slate-600"
-                  }`}
-                >
-                  Single Link
-                </button>
-              </div>
-            </div>
+            ← Back to Overview
+          </button>
 
-            {/* File Import Bar */}
-            <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-dashed border-slate-300 bg-slate-50 px-3.5 py-2.5 text-xs">
-              <span className="font-medium text-slate-700">
-                Load from <code>.txt</code> / <code>.csv</code> /{" "}
-                <code>.json</code> file:
-              </span>
-              <label className="cursor-pointer rounded-lg bg-white px-3 py-1.5 font-semibold text-slate-800 ring-1 ring-slate-300 hover:bg-slate-100">
-                Choose File
-                <input
-                  type="file"
-                  accept=".txt,.csv,.json"
-                  onChange={handleImportFile}
-                  className="hidden"
-                />
-              </label>
-            </div>
-
-            {addMode === "bulk" ? (
-              <div>
-                <div className="mb-1 flex items-center justify-between">
-                  <label className="text-xs font-semibold text-slate-700">
-                    Paste Multiple URLs (one per line) *
-                  </label>
-                  <span className="text-[11px] font-medium text-emerald-700">
-                    {parsedBulkPreview.validItems.length} valid /{" "}
-                    {parsedBulkPreview.totalLines} lines
-                  </span>
-                </div>
-                <textarea
-                  required
-                  rows={5}
-                  value={bulkLinks}
-                  onChange={(e) => setBulkLinks(e.target.value)}
-                  placeholder={`https://yoursite.com/offer-1\nhttps://yoursite.com/offer-2\nCheckout 3 | https://yoursite.com/offer-3`}
-                  className="w-full rounded-xl border border-slate-300 px-3 py-2 font-mono text-xs leading-relaxed focus:border-slate-900 focus:outline-none"
-                />
-              </div>
-            ) : (
-              <>
-                <div>
-                  <label className="mb-1 block text-xs font-semibold text-slate-700">
-                    Page Name *
-                  </label>
-                  <input
-                    required
-                    type="text"
-                    value={name}
-                    onChange={(e) => setName(e.target.value)}
-                    placeholder="Pricing Checkout Page"
-                    className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm focus:border-slate-900 focus:outline-none"
-                  />
-                </div>
-                <div>
-                  <label className="mb-1 block text-xs font-semibold text-slate-700">
-                    Full URL *
-                  </label>
-                  <input
-                    required
-                    type="url"
-                    value={url}
-                    onChange={(e) => setUrl(e.target.value)}
-                    placeholder="https://yoursite.com/offer"
-                    className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm focus:border-slate-900 focus:outline-none"
-                  />
-                </div>
-              </>
-            )}
-
-            <div className="grid gap-3 sm:grid-cols-2">
-              <div>
-                <label className="mb-1 block text-xs font-semibold text-slate-700">
-                  Expected HTTP Codes
-                </label>
-                <input
-                  type="text"
-                  value={expectedStatuses}
-                  onChange={(e) => setExpectedStatuses(e.target.value)}
-                  placeholder="200,201"
-                  className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs focus:border-slate-900 focus:outline-none"
-                />
-              </div>
-              <div>
-                <label className="mb-1 block text-xs font-semibold text-slate-700">
-                  Required Keyword (optional)
-                </label>
-                <input
-                  type="text"
-                  value={requiredText}
-                  onChange={(e) => setRequiredText(e.target.value)}
-                  placeholder="e.g. Buy Now"
-                  className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs focus:border-slate-900 focus:outline-none"
-                />
-              </div>
-            </div>
-
-            <div className="space-y-2 pt-1 text-xs">
-              <label className="flex items-center gap-2 font-medium text-slate-800">
-                <input
-                  type="checkbox"
-                  checked={checkButtons}
-                  onChange={(e) => setCheckButtons(e.target.checked)}
-                />
-                Audit buttons (disabled, empty labels, broken hrefs)
-              </label>
-
-              {checkButtons && (
-                <div className="ml-5 space-y-2 border-l-2 border-slate-200 pl-3">
-                  <label className="flex items-center gap-2 font-medium text-slate-800">
-                    <input
-                      type="checkbox"
-                      checked={checkSameButtonLink}
-                      onChange={(e) =>
-                        setCheckSameButtonLink(e.target.checked)
-                      }
-                    />
-                    Verify all buttons contain the SAME link
-                  </label>
-                  <input
-                    type="text"
-                    value={expectedButtonLink}
-                    onChange={(e) => setExpectedButtonLink(e.target.value)}
-                    placeholder="Optional expected link (blank = auto-match)"
-                    className="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs focus:border-slate-900 focus:outline-none"
-                  />
-                  <input
-                    type="text"
-                    value={buttonSelector}
-                    onChange={(e) => setButtonSelector(e.target.value)}
-                    placeholder="Optional button CSS selector (e.g. .cta-btn)"
-                    className="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs focus:border-slate-900 focus:outline-none"
-                  />
-                </div>
-              )}
-
-              <label className="flex items-center gap-2 font-medium text-slate-800">
-                <input
-                  type="checkbox"
-                  checked={checkTimers}
-                  onChange={(e) => setCheckTimers(e.target.checked)}
-                />
-                Check countdown timer (ticking vs frozen/expired)
-              </label>
-              {checkTimers && (
-                <input
-                  type="text"
-                  value={timerSelector}
-                  onChange={(e) => setTimerSelector(e.target.value)}
-                  placeholder="Optional timer CSS selector (e.g. .countdown)"
-                  className="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs focus:border-slate-900 focus:outline-none"
-                />
-              )}
-
-              <label className="flex items-center gap-2 font-medium text-slate-800">
-                <input
-                  type="checkbox"
-                  checked={checkPaymentLinks}
-                  onChange={(e) => setCheckPaymentLinks(e.target.checked)}
-                />
-                Check payment links (HTTPS, 404/505, expired session)
-              </label>
-              {checkPaymentLinks && (
-                <input
-                  type="text"
-                  value={paymentSelector}
-                  onChange={(e) => setPaymentSelector(e.target.value)}
-                  placeholder="Optional payment button CSS selector"
-                  className="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs focus:border-slate-900 focus:outline-none"
-                />
-              )}
-            </div>
-
-            <button
-              type="submit"
-              disabled={savingTarget}
-              className="w-full rounded-full bg-slate-900 px-5 py-2.5 text-sm font-semibold text-white hover:bg-slate-800 disabled:bg-slate-400 cursor-pointer"
+          <div className="grid gap-6 lg:grid-cols-12">
+            {/* Left: Add Links + File Import / Save */}
+            <form
+              onSubmit={handleAddTargets}
+              className="space-y-4 rounded-3xl border border-slate-200 bg-white p-6 shadow-xs dark:border-slate-800 dark:bg-slate-900 lg:col-span-5"
             >
-              {savingTarget
-                ? "Adding..."
-                : addMode === "bulk"
-                  ? `Add ${parsedBulkPreview.validItems.length || ""} Link(s) to Active Monitor`
-                  : "Add Single Target"}
-            </button>
-
-            {/* Save as Reusable File Box */}
-            <div className="space-y-2 rounded-2xl border border-slate-200 bg-slate-50 p-4">
-              <p className="text-xs font-bold text-slate-900">
-                Save Links as File for Later Reuse
-              </p>
-              <div className="flex gap-2">
-                <input
-                  type="text"
-                  value={saveFileName}
-                  onChange={(e) => setSaveFileName(e.target.value)}
-                  placeholder="File name (e.g. Main Funnel)"
-                  className="flex-1 rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs focus:border-slate-900 focus:outline-none"
-                />
-                <button
-                  type="button"
-                  disabled={savingList}
-                  onClick={handleSaveAsFileCollection}
-                  className="rounded-xl bg-indigo-600 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-indigo-700 disabled:opacity-50 cursor-pointer"
-                >
-                  {savingList ? "Saving..." : "Save to Cloud"}
-                </button>
-              </div>
-              <div className="flex flex-wrap gap-2 pt-1">
-                <button
-                  type="button"
-                  onClick={() => handleDownloadTargetsFile("txt")}
-                  className="rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-100 cursor-pointer"
-                >
-                  Download .TXT File
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleDownloadTargetsFile("json")}
-                  className="rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-100 cursor-pointer"
-                >
-                  Download .JSON File
-                </button>
-              </div>
-            </div>
-          </form>
-
-          {/* Right: Saved Files + Active Targets */}
-          <div className="space-y-6 lg:col-span-7">
-            {/* Saved Link Files */}
-            <div className="rounded-3xl border border-slate-200 bg-white p-6 shadow-xs">
-              <h2 className="text-lg font-bold text-slate-900">
-                Saved Link Files ({savedLists.length})
-              </h2>
-              <p className="mt-1 text-xs text-slate-500">
-                Load any saved file into your active monitor with one click.
-              </p>
-
-              {savedLists.length === 0 ? (
-                <p className="mt-4 rounded-xl border border-dashed border-slate-200 p-4 text-center text-xs text-slate-500">
-                  No saved link files yet. Paste links or click &quot;Save to
-                  Cloud&quot; on the left to store a reusable link file.
-                </p>
-              ) : (
-                <div className="mt-4 divide-y divide-slate-100">
-                  {savedLists.map((list) => (
-                    <div
-                      key={list.id}
-                      className="flex flex-wrap items-center justify-between gap-3 py-3"
-                    >
-                      <div>
-                        <p className="text-sm font-semibold text-slate-900">
-                          {list.name}
-                        </p>
-                        <p className="text-xs text-slate-500">
-                          {list.links_json.length} link(s) • Saved{" "}
-                          {new Date(list.created_at).toLocaleDateString()}
-                        </p>
-                      </div>
-                      <div className="flex items-center gap-2">
-                        <button
-                          type="button"
-                          onClick={() => handleLoadSavedList(list)}
-                          className="rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white hover:bg-slate-800 cursor-pointer"
-                        >
-                          Load Links
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            downloadFile(
-                              `${list.name.toLowerCase().replace(/\s+/g, "-")}.json`,
-                              JSON.stringify(list.links_json, null, 2),
-                              "application/json"
-                            )
-                          }
-                          className="rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 cursor-pointer"
-                        >
-                          Download
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => handleDeleteSavedList(list.id)}
-                          className="rounded-lg border border-rose-200 px-3 py-1.5 text-xs font-medium text-rose-700 hover:bg-rose-50 cursor-pointer"
-                        >
-                          Delete
-                        </button>
-                      </div>
-                    </div>
-                  ))}
+              <div className="flex items-center justify-between">
+                <h2 className="text-lg font-bold text-slate-900 dark:text-white">
+                  Add &amp; Save Webpage Links
+                </h2>
+                <div className="inline-flex rounded-lg bg-slate-100 p-0.5 text-xs font-semibold dark:bg-slate-800">
+                  <button
+                    type="button"
+                    onClick={() => setAddMode("bulk")}
+                    className={`rounded-md px-2.5 py-1 cursor-pointer ${
+                      addMode === "bulk"
+                        ? "bg-white text-slate-900 shadow-xs dark:bg-slate-700 dark:text-white"
+                        : "text-slate-600 dark:text-slate-400"
+                    }`}
+                  >
+                    Multiple Links
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setAddMode("single")}
+                    className={`rounded-md px-2.5 py-1 cursor-pointer ${
+                      addMode === "single"
+                        ? "bg-white text-slate-900 shadow-xs dark:bg-slate-700 dark:text-white"
+                        : "text-slate-600 dark:text-slate-400"
+                    }`}
+                  >
+                    Single Link
+                  </button>
                 </div>
-              )}
-            </div>
+              </div>
 
-            {/* Active Targets List */}
-            <div className="rounded-3xl border border-slate-200 bg-white p-6 shadow-xs">
-              <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+              {/* File Import Bar */}
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-dashed border-slate-300 bg-slate-50 px-3.5 py-2.5 text-xs dark:border-slate-700 dark:bg-slate-800/60">
+                <span className="font-medium text-slate-700 dark:text-slate-300">
+                  Load from <code>.txt</code> / <code>.csv</code> /{" "}
+                  <code>.json</code> file:
+                </span>
+                <label className="cursor-pointer rounded-lg bg-white px-3 py-1.5 font-semibold text-slate-800 ring-1 ring-slate-300 hover:bg-slate-100 dark:bg-slate-700 dark:text-slate-100 dark:ring-slate-600 dark:hover:bg-slate-600">
+                  Choose File
+                  <input
+                    type="file"
+                    accept=".txt,.csv,.json"
+                    onChange={handleImportFile}
+                    className="hidden"
+                  />
+                </label>
+              </div>
+
+              {addMode === "bulk" ? (
                 <div>
-                  <h2 className="text-lg font-bold text-slate-900">
-                    Active Monitored Targets ({targets.length})
-                  </h2>
-                  <p className="text-xs text-slate-500">
-                    Edit rules, re-test individual pages, pause, or delete.
-                  </p>
-                </div>
-                <input
-                  type="search"
-                  value={targetSearch}
-                  onChange={(e) => setTargetSearch(e.target.value)}
-                  placeholder="Search targets..."
-                  className="rounded-xl border border-slate-300 px-3 py-1.5 text-xs focus:border-slate-900 focus:outline-none sm:w-56"
-                />
-              </div>
-
-              {/* Inline Edit Panel */}
-              {editingTarget && (
-                <form
-                  onSubmit={handleSaveEditTarget}
-                  className="mt-4 space-y-3 rounded-2xl border border-indigo-200 bg-indigo-50/50 p-4 text-xs"
-                >
-                  <div className="flex items-center justify-between">
-                    <p className="font-bold text-slate-900">
-                      Editing: {editingTarget.name}
-                    </p>
-                    <button
-                      type="button"
-                      onClick={() => setEditingTarget(null)}
-                      className="text-slate-500 hover:text-slate-900 cursor-pointer"
-                    >
-                      Cancel
-                    </button>
+                  <div className="mb-1 flex items-center justify-between">
+                    <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+                      Paste Multiple URLs (one per line) *
+                    </label>
+                    <span className="text-[11px] font-medium text-emerald-700 dark:text-emerald-400">
+                      {parsedBulkPreview.validItems.length} valid /{" "}
+                      {parsedBulkPreview.totalLines} lines
+                    </span>
                   </div>
-                  <div className="grid gap-2 sm:grid-cols-2">
+                  <textarea
+                    required
+                    rows={5}
+                    value={bulkLinks}
+                    onChange={(e) => setBulkLinks(e.target.value)}
+                    placeholder={`https://yoursite.com/offer-1\nhttps://yoursite.com/offer-2\nCheckout 3 | https://yoursite.com/offer-3`}
+                    className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 font-mono text-xs leading-relaxed focus:border-slate-900 focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:placeholder:text-slate-500"
+                  />
+                </div>
+              ) : (
+                <>
+                  <div>
+                    <label className="mb-1 block text-xs font-semibold text-slate-700 dark:text-slate-300">
+                      Page Name *
+                    </label>
                     <input
                       required
                       type="text"
-                      value={editingTarget.name}
-                      onChange={(e) =>
-                        setEditingTarget({
-                          ...editingTarget,
-                          name: e.target.value,
-                        })
-                      }
-                      placeholder="Name"
-                      className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5"
+                      value={name}
+                      onChange={(e) => setName(e.target.value)}
+                      placeholder="Pricing Checkout Page"
+                      className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm focus:border-slate-900 focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
                     />
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-xs font-semibold text-slate-700 dark:text-slate-300">
+                      Full URL *
+                    </label>
                     <input
                       required
                       type="url"
-                      value={editingTarget.url}
-                      onChange={(e) =>
-                        setEditingTarget({
-                          ...editingTarget,
-                          url: e.target.value,
-                        })
-                      }
-                      placeholder="URL"
-                      className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5"
-                    />
-                    <input
-                      type="text"
-                      value={editingTarget.expected_statuses}
-                      onChange={(e) =>
-                        setEditingTarget({
-                          ...editingTarget,
-                          expected_statuses: e.target.value,
-                        })
-                      }
-                      placeholder="Expected HTTP codes (200,201)"
-                      className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5"
-                    />
-                    <input
-                      type="text"
-                      value={editingTarget.required_text || ""}
-                      onChange={(e) =>
-                        setEditingTarget({
-                          ...editingTarget,
-                          required_text: e.target.value,
-                        })
-                      }
-                      placeholder="Required keyword (optional)"
-                      className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5"
-                    />
-                    <input
-                      type="text"
-                      value={editingTarget.expected_button_link || ""}
-                      onChange={(e) =>
-                        setEditingTarget({
-                          ...editingTarget,
-                          expected_button_link: e.target.value,
-                        })
-                      }
-                      placeholder="Expected button link (optional)"
-                      className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5"
-                    />
-                    <input
-                      type="text"
-                      value={editingTarget.timer_selector || ""}
-                      onChange={(e) =>
-                        setEditingTarget({
-                          ...editingTarget,
-                          timer_selector: e.target.value,
-                        })
-                      }
-                      placeholder="Timer selector (optional)"
-                      className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5"
+                      value={url}
+                      onChange={(e) => setUrl(e.target.value)}
+                      placeholder="https://yoursite.com/offer"
+                      className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm focus:border-slate-900 focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
                     />
                   </div>
-                  <button
-                    type="submit"
-                    className="rounded-lg bg-slate-900 px-4 py-1.5 font-semibold text-white hover:bg-slate-800 cursor-pointer"
-                  >
-                    Save Changes
-                  </button>
-                </form>
+                </>
               )}
 
-              <div className="mt-4 max-h-[460px] divide-y divide-slate-100 overflow-y-auto pr-1">
-                {filteredTargets.map((t) => (
-                  <div
-                    key={t.id}
-                    className="flex flex-col gap-3 py-3.5 sm:flex-row sm:items-center sm:justify-between"
-                  >
-                    <div className="min-w-0">
-                      <div className="flex items-center gap-2">
-                        <span
-                          className={`h-2 w-2 shrink-0 rounded-full ${
-                            t.enabled === 1 ? "bg-emerald-500" : "bg-slate-300"
-                          }`}
-                        />
-                        <p className="truncate text-sm font-semibold text-slate-900">
-                          {t.name}
-                        </p>
-                      </div>
-                      <p className="truncate text-xs text-slate-500">{t.url}</p>
-                      <div className="mt-1.5 flex flex-wrap gap-1.5 text-[11px] text-slate-600">
-                        <span className="rounded bg-slate-100 px-2 py-0.5">
-                          Expect: {t.expected_statuses}
-                        </span>
-                        {t.check_same_button_link === 1 && (
-                          <span className="rounded bg-indigo-50 px-2 py-0.5 text-indigo-700">
-                            Same Button Link
-                          </span>
-                        )}
-                        {t.check_timers === 1 && (
-                          <span className="rounded bg-slate-100 px-2 py-0.5">
-                            Timer
-                          </span>
-                        )}
-                        {t.check_payment_links === 1 && (
-                          <span className="rounded bg-slate-100 px-2 py-0.5">
-                            Payments
-                          </span>
-                        )}
-                        {t.required_text && (
-                          <span className="rounded bg-emerald-50 px-2 py-0.5 text-emerald-700">
-                            Keyword: {t.required_text}
-                          </span>
-                        )}
-                      </div>
-                    </div>
+              <div className="grid gap-3 sm:grid-cols-2">
+                <div>
+                  <label className="mb-1 block text-xs font-semibold text-slate-700 dark:text-slate-300">
+                    Expected HTTP Codes
+                  </label>
+                  <input
+                    type="text"
+                    value={expectedStatuses}
+                    onChange={(e) => setExpectedStatuses(e.target.value)}
+                    placeholder="200,201"
+                    className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs focus:border-slate-900 focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-semibold text-slate-700 dark:text-slate-300">
+                    Required Keyword (optional)
+                  </label>
+                  <input
+                    type="text"
+                    value={requiredText}
+                    onChange={(e) => setRequiredText(e.target.value)}
+                    placeholder="e.g. Buy Now"
+                    className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs focus:border-slate-900 focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
+                  />
+                </div>
+              </div>
 
-                    <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+              <div className="space-y-2 pt-1 text-xs">
+                <label className="flex items-center gap-2 font-medium text-slate-800 dark:text-slate-200">
+                  <input
+                    type="checkbox"
+                    checked={checkButtons}
+                    onChange={(e) => setCheckButtons(e.target.checked)}
+                  />
+                  Audit buttons (disabled, empty labels, broken hrefs)
+                </label>
+
+                {checkButtons && (
+                  <div className="ml-5 space-y-2 border-l-2 border-slate-200 pl-3 dark:border-slate-700">
+                    <label className="flex items-center gap-2 font-medium text-slate-800 dark:text-slate-200">
+                      <input
+                        type="checkbox"
+                        checked={checkSameButtonLink}
+                        onChange={(e) =>
+                          setCheckSameButtonLink(e.target.checked)
+                        }
+                      />
+                      Verify all buttons contain the SAME link
+                    </label>
+                    <input
+                      type="text"
+                      value={expectedButtonLink}
+                      onChange={(e) => setExpectedButtonLink(e.target.value)}
+                      placeholder="Optional expected link (blank = auto-match)"
+                      className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs focus:border-slate-900 focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
+                    />
+                    <input
+                      type="text"
+                      value={buttonSelector}
+                      onChange={(e) => setButtonSelector(e.target.value)}
+                      placeholder="Optional button CSS selector (e.g. .cta-btn)"
+                      className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs focus:border-slate-900 focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
+                    />
+                  </div>
+                )}
+
+                <label className="flex items-center gap-2 font-medium text-slate-800 dark:text-slate-200">
+                  <input
+                    type="checkbox"
+                    checked={checkTimers}
+                    onChange={(e) => setCheckTimers(e.target.checked)}
+                  />
+                  Check countdown timer (ticking vs frozen/expired)
+                </label>
+                {checkTimers && (
+                  <input
+                    type="text"
+                    value={timerSelector}
+                    onChange={(e) => setTimerSelector(e.target.value)}
+                    placeholder="Optional timer CSS selector (e.g. .countdown)"
+                    className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs focus:border-slate-900 focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
+                  />
+                )}
+
+                <label className="flex items-center gap-2 font-medium text-slate-800 dark:text-slate-200">
+                  <input
+                    type="checkbox"
+                    checked={checkPaymentLinks}
+                    onChange={(e) => setCheckPaymentLinks(e.target.checked)}
+                  />
+                  Check payment links (HTTPS, 404/505, expired session)
+                </label>
+                {checkPaymentLinks && (
+                  <input
+                    type="text"
+                    value={paymentSelector}
+                    onChange={(e) => setPaymentSelector(e.target.value)}
+                    placeholder="Optional payment button CSS selector"
+                    className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs focus:border-slate-900 focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
+                  />
+                )}
+              </div>
+
+              <button
+                type="submit"
+                disabled={savingTarget}
+                className="w-full rounded-full bg-slate-900 px-5 py-2.5 text-sm font-semibold text-white hover:bg-slate-800 disabled:bg-slate-400 dark:bg-indigo-600 dark:hover:bg-indigo-700 cursor-pointer"
+              >
+                {savingTarget
+                  ? "Adding..."
+                  : addMode === "bulk"
+                    ? `Add ${parsedBulkPreview.validItems.length || ""} Link(s) to Active Monitor`
+                    : "Add Single Target"}
+              </button>
+
+              {/* Save as Reusable File Box */}
+              <div className="space-y-2 rounded-2xl border border-slate-200 bg-slate-50 p-4 dark:border-slate-700 dark:bg-slate-800/60">
+                <p className="text-xs font-bold text-slate-900 dark:text-white">
+                  Save Links as File for Later Reuse
+                </p>
+                <div className="flex gap-2">
+                  <input
+                    type="text"
+                    value={saveFileName}
+                    onChange={(e) => setSaveFileName(e.target.value)}
+                    placeholder="File name (e.g. Main Funnel)"
+                    className="flex-1 rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs focus:border-slate-900 focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
+                  />
+                  <button
+                    type="button"
+                    disabled={savingList}
+                    onClick={handleSaveAsFileCollection}
+                    className="rounded-xl bg-indigo-600 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-indigo-700 disabled:opacity-50 cursor-pointer"
+                  >
+                    {savingList ? "Saving..." : "Save to Cloud"}
+                  </button>
+                </div>
+                <div className="flex flex-wrap gap-2 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => handleDownloadTargetsFile("txt")}
+                    className="rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700 cursor-pointer"
+                  >
+                    Download .TXT File
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleDownloadTargetsFile("json")}
+                    className="rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700 cursor-pointer"
+                  >
+                    Download .JSON File
+                  </button>
+                </div>
+              </div>
+            </form>
+
+            {/* Right: Saved Files + Active Targets */}
+            <div className="space-y-6 lg:col-span-7">
+              {/* Saved Link Files */}
+              <div className="rounded-3xl border border-slate-200 bg-white p-6 shadow-xs dark:border-slate-800 dark:bg-slate-900">
+                <h2 className="text-lg font-bold text-slate-900 dark:text-white">
+                  Saved Link Files ({savedLists.length})
+                </h2>
+                <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+                  Load any saved file into your active monitor with one click.
+                </p>
+
+                {savedLists.length === 0 ? (
+                  <p className="mt-4 rounded-xl border border-dashed border-slate-200 p-4 text-center text-xs text-slate-500 dark:border-slate-700 dark:text-slate-400">
+                    No saved link files yet. Paste links or click &quot;Save to
+                    Cloud&quot; on the left to store a reusable link file.
+                  </p>
+                ) : (
+                  <div className="mt-4 divide-y divide-slate-100 dark:divide-slate-800">
+                    {savedLists.map((list) => (
+                      <div
+                        key={list.id}
+                        className="flex flex-wrap items-center justify-between gap-3 py-3"
+                      >
+                        <div>
+                          <p className="text-sm font-semibold text-slate-900 dark:text-white">
+                            {list.name}
+                          </p>
+                          <p className="text-xs text-slate-500 dark:text-slate-400">
+                            {list.links_json.length} link(s) • Saved{" "}
+                            {new Date(list.created_at).toLocaleDateString()}
+                          </p>
+                        </div>
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => handleLoadSavedList(list)}
+                            className="rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white hover:bg-slate-800 dark:bg-indigo-600 dark:hover:bg-indigo-700 cursor-pointer"
+                          >
+                            Load Links
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              downloadFile(
+                                `${list.name.toLowerCase().replace(/\s+/g, "-")}.json`,
+                                JSON.stringify(list.links_json, null, 2),
+                                "application/json"
+                              )
+                            }
+                            className="rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800 cursor-pointer"
+                          >
+                            Download
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteSavedList(list.id)}
+                            className="rounded-lg border border-rose-200 px-3 py-1.5 text-xs font-medium text-rose-700 hover:bg-rose-50 dark:border-rose-900/60 dark:text-rose-400 dark:hover:bg-rose-950/40 cursor-pointer"
+                          >
+                            Delete
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              {/* Active Targets List */}
+              <div className="rounded-3xl border border-slate-200 bg-white p-6 shadow-xs dark:border-slate-800 dark:bg-slate-900">
+                <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                  <div>
+                    <h2 className="text-lg font-bold text-slate-900 dark:text-white">
+                      Active Monitored Targets ({targets.length})
+                    </h2>
+                    <p className="text-xs text-slate-500 dark:text-slate-400">
+                      Edit rules, re-test individual pages, pause, or delete.
+                    </p>
+                  </div>
+                  <input
+                    type="search"
+                    value={targetSearch}
+                    onChange={(e) => setTargetSearch(e.target.value)}
+                    placeholder="Search targets..."
+                    className="rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs focus:border-slate-900 focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 sm:w-56"
+                  />
+                </div>
+
+                {/* Inline Edit Panel */}
+                {editingTarget && (
+                  <form
+                    onSubmit={handleSaveEditTarget}
+                    className="mt-4 space-y-3 rounded-2xl border border-indigo-200 bg-indigo-50/50 p-4 text-xs dark:border-indigo-800 dark:bg-indigo-950/40"
+                  >
+                    <div className="flex items-center justify-between">
+                      <p className="font-bold text-slate-900 dark:text-white">
+                        Editing: {editingTarget.name}
+                      </p>
                       <button
                         type="button"
-                        disabled={crawlingTargetId === t.id}
-                        onClick={() => handleRunCrawl(t.id)}
-                        className="rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 cursor-pointer"
+                        onClick={() => setEditingTarget(null)}
+                        className="text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white cursor-pointer"
                       >
-                        {crawlingTargetId === t.id ? "..." : "Test"}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setEditingTarget(t)}
-                        className="rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 cursor-pointer"
-                      >
-                        Edit
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => handleToggleTarget(t)}
-                        className="rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 cursor-pointer"
-                      >
-                        {t.enabled === 1 ? "Pause" : "Enable"}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => handleDeleteTarget(t.id)}
-                        className="rounded-lg border border-rose-200 px-2.5 py-1.5 text-xs font-medium text-rose-700 hover:bg-rose-50 cursor-pointer"
-                      >
-                        Delete
+                        Cancel
                       </button>
                     </div>
-                  </div>
-                ))}
+                    <div className="grid gap-2 sm:grid-cols-2">
+                      <input
+                        required
+                        type="text"
+                        value={editingTarget.name}
+                        onChange={(e) =>
+                          setEditingTarget({
+                            ...editingTarget,
+                            name: e.target.value,
+                          })
+                        }
+                        placeholder="Name"
+                        className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
+                      />
+                      <input
+                        required
+                        type="url"
+                        value={editingTarget.url}
+                        onChange={(e) =>
+                          setEditingTarget({
+                            ...editingTarget,
+                            url: e.target.value,
+                          })
+                        }
+                        placeholder="URL"
+                        className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
+                      />
+                      <input
+                        type="text"
+                        value={editingTarget.expected_statuses}
+                        onChange={(e) =>
+                          setEditingTarget({
+                            ...editingTarget,
+                            expected_statuses: e.target.value,
+                          })
+                        }
+                        placeholder="Expected HTTP codes (200,201)"
+                        className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
+                      />
+                      <input
+                        type="text"
+                        value={editingTarget.required_text || ""}
+                        onChange={(e) =>
+                          setEditingTarget({
+                            ...editingTarget,
+                            required_text: e.target.value,
+                          })
+                        }
+                        placeholder="Required keyword (optional)"
+                        className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
+                      />
+                      <input
+                        type="text"
+                        value={editingTarget.expected_button_link || ""}
+                        onChange={(e) =>
+                          setEditingTarget({
+                            ...editingTarget,
+                            expected_button_link: e.target.value,
+                          })
+                        }
+                        placeholder="Expected button link (optional)"
+                        className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
+                      />
+                      <input
+                        type="text"
+                        value={editingTarget.timer_selector || ""}
+                        onChange={(e) =>
+                          setEditingTarget({
+                            ...editingTarget,
+                            timer_selector: e.target.value,
+                          })
+                        }
+                        placeholder="Timer selector (optional)"
+                        className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
+                      />
+                    </div>
+                    <button
+                      type="submit"
+                      className="rounded-lg bg-slate-900 px-4 py-1.5 font-semibold text-white hover:bg-slate-800 dark:bg-indigo-600 dark:hover:bg-indigo-700 cursor-pointer"
+                    >
+                      Save Changes
+                    </button>
+                  </form>
+                )}
+
+                <div className="mt-4 max-h-[460px] divide-y divide-slate-100 overflow-y-auto pr-1 dark:divide-slate-800">
+                  {filteredTargets.length === 0 ? (
+                    <p className="py-8 text-center text-xs text-slate-500 dark:text-slate-400">
+                      No monitored targets yet. Add links on the left to begin!
+                    </p>
+                  ) : (
+                    filteredTargets.map((t) => (
+                      <div
+                        key={t.id}
+                        className="flex flex-col gap-3 py-3.5 sm:flex-row sm:items-center sm:justify-between"
+                      >
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-2">
+                            <span
+                              className={`h-2 w-2 shrink-0 rounded-full ${
+                                t.enabled === 1
+                                  ? "bg-emerald-500"
+                                  : "bg-slate-300 dark:bg-slate-600"
+                              }`}
+                            />
+                            <p className="truncate text-sm font-semibold text-slate-900 dark:text-white">
+                              {t.name}
+                            </p>
+                          </div>
+                          <p className="truncate text-xs text-slate-500 dark:text-slate-400">
+                            {t.url}
+                          </p>
+                          <div className="mt-1.5 flex flex-wrap gap-1.5 text-[11px] text-slate-600 dark:text-slate-300">
+                            <span className="rounded bg-slate-100 px-2 py-0.5 dark:bg-slate-800">
+                              Expect: {t.expected_statuses}
+                            </span>
+                            {t.check_same_button_link === 1 && (
+                              <span className="rounded bg-indigo-50 px-2 py-0.5 text-indigo-700 dark:bg-indigo-950/70 dark:text-indigo-300">
+                                Same Button Link
+                              </span>
+                            )}
+                            {t.check_timers === 1 && (
+                              <span className="rounded bg-slate-100 px-2 py-0.5 dark:bg-slate-800">
+                                Timer
+                              </span>
+                            )}
+                            {t.check_payment_links === 1 && (
+                              <span className="rounded bg-slate-100 px-2 py-0.5 dark:bg-slate-800">
+                                Payments
+                              </span>
+                            )}
+                            {t.required_text && (
+                              <span className="rounded bg-emerald-50 px-2 py-0.5 text-emerald-700 dark:bg-emerald-950/70 dark:text-emerald-300">
+                                Keyword: {t.required_text}
+                              </span>
+                            )}
+                          </div>
+                        </div>
+
+                        <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+                          <button
+                            type="button"
+                            disabled={crawlingTargetId === t.id}
+                            onClick={() => handleRunCrawl(t.id)}
+                            className="rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800 cursor-pointer"
+                          >
+                            {crawlingTargetId === t.id ? "..." : "Test"}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setEditingTarget(t)}
+                            className="rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800 cursor-pointer"
+                          >
+                            Edit
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleToggleTarget(t)}
+                            className="rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800 cursor-pointer"
+                          >
+                            {t.enabled === 1 ? "Pause" : "Enable"}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteTarget(t.id)}
+                            className="rounded-lg border border-rose-200 px-2.5 py-1.5 text-xs font-medium text-rose-700 hover:bg-rose-50 dark:border-rose-900/60 dark:text-rose-400 dark:hover:bg-rose-950/40 cursor-pointer"
+                          >
+                            Delete
+                          </button>
+                        </div>
+                      </div>
+                    ))
+                  )}
+                </div>
               </div>
             </div>
           </div>
@@ -1832,15 +1868,23 @@ export function CrawlerDashboard({
       {/* =================================================================== */}
       {activeTab === "automation" && (
         <div className="space-y-6">
+          <button
+            type="button"
+            onClick={() => setActiveTab("overview")}
+            className="inline-flex items-center gap-1.5 rounded-full border border-slate-300 bg-white px-3.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800 cursor-pointer"
+          >
+            ← Back to Overview
+          </button>
+
           <form
             onSubmit={handleSaveEmail}
-            className="flex flex-col gap-4 rounded-3xl border border-slate-200 bg-white p-6 shadow-xs md:flex-row md:items-end md:justify-between"
+            className="flex flex-col gap-4 rounded-3xl border border-slate-200 bg-white p-6 shadow-xs dark:border-slate-800 dark:bg-slate-900 md:flex-row md:items-end md:justify-between"
           >
             <div className="flex-1">
-              <h2 className="text-lg font-bold text-slate-900">
+              <h2 className="text-lg font-bold text-slate-900 dark:text-white">
                 Email Report Delivery
               </h2>
-              <p className="mt-1 text-xs text-slate-500">
+              <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
                 Every twice-daily crawl emails a full breakdown of page loading,
                 matched vs mismatched button names &amp; links, timers, and
                 payment links.
@@ -1851,12 +1895,12 @@ export function CrawlerDashboard({
                   value={alertEmail}
                   onChange={(e) => setAlertEmail(e.target.value)}
                   placeholder="you@gmail.com"
-                  className="w-full max-w-sm rounded-xl border border-slate-300 px-3.5 py-2 text-sm focus:border-slate-900 focus:outline-none"
+                  className="w-full max-w-sm rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm focus:border-slate-900 focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
                 />
                 <button
                   type="submit"
                   disabled={savingEmail}
-                  className="rounded-xl bg-slate-900 px-4 py-2 text-xs font-semibold text-white hover:bg-slate-800 cursor-pointer"
+                  className="rounded-xl bg-slate-900 px-4 py-2 text-xs font-semibold text-white hover:bg-slate-800 dark:bg-indigo-600 dark:hover:bg-indigo-700 cursor-pointer"
                 >
                   {savingEmail ? "Saving..." : "Save Email"}
                 </button>
@@ -1868,7 +1912,7 @@ export function CrawlerDashboard({
                 type="button"
                 disabled={sendingEmail || !activeRun}
                 onClick={() => handlePreviewOrSendEmail(true)}
-                className="rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-xs font-semibold text-slate-800 hover:bg-slate-50 disabled:opacity-50 cursor-pointer"
+                className="rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-xs font-semibold text-slate-800 hover:bg-slate-50 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700 cursor-pointer"
               >
                 Preview Email Report
               </button>
@@ -1884,37 +1928,37 @@ export function CrawlerDashboard({
           </form>
 
           {emailPreview && (
-            <div className="rounded-3xl border border-slate-300 bg-white p-6 shadow-sm">
-              <div className="mb-3 flex items-center justify-between border-b border-slate-200 pb-3">
+            <div className="rounded-3xl border border-slate-300 bg-white p-6 shadow-sm dark:border-slate-700 dark:bg-slate-900">
+              <div className="mb-3 flex items-center justify-between border-b border-slate-200 pb-3 dark:border-slate-800">
                 <div>
-                  <p className="text-xs font-semibold uppercase tracking-wider text-slate-500">
+                  <p className="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
                     Email Preview
                   </p>
-                  <p className="text-sm font-bold text-slate-900">
+                  <p className="text-sm font-bold text-slate-900 dark:text-white">
                     Subject: {emailPreview.subject}
                   </p>
                 </div>
                 <button
                   type="button"
                   onClick={() => setEmailPreview(null)}
-                  className="rounded-lg border border-slate-200 px-3 py-1 text-xs font-semibold text-slate-600 hover:bg-slate-100 cursor-pointer"
+                  className="rounded-lg border border-slate-200 px-3 py-1 text-xs font-semibold text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800 cursor-pointer"
                 >
                   Close Preview
                 </button>
               </div>
               <div
-                className="max-h-[480px] overflow-y-auto rounded-xl border border-slate-100"
+                className="max-h-[480px] overflow-y-auto rounded-xl border border-slate-100 dark:border-slate-800"
                 dangerouslySetInnerHTML={{ __html: emailPreview.html }}
               />
             </div>
           )}
 
           <div className="grid gap-6 md:grid-cols-2">
-            <div className="rounded-3xl border border-slate-200 bg-white p-6 shadow-xs">
-              <h3 className="text-base font-bold text-slate-900">
+            <div className="rounded-3xl border border-slate-200 bg-white p-6 shadow-xs dark:border-slate-800 dark:bg-slate-900">
+              <h3 className="text-base font-bold text-slate-900 dark:text-white">
                 Cloud Twice-Daily Schedule (GitHub Actions)
               </h3>
-              <p className="mt-2 text-xs leading-relaxed text-slate-600">
+              <p className="mt-2 text-xs leading-relaxed text-slate-600 dark:text-slate-400">
                 Your repository includes{" "}
                 <code>.github/workflows/crawl.yml</code> configured to run on
                 free Ubuntu runners at <strong>04:23 UTC</strong> and{" "}
@@ -1922,16 +1966,21 @@ export function CrawlerDashboard({
                 day, even when your PC is powered off.
               </p>
             </div>
-            <div className="rounded-3xl border border-slate-200 bg-white p-6 shadow-xs">
-              <h3 className="text-base font-bold text-slate-900">
+            <div className="rounded-3xl border border-slate-200 bg-white p-6 shadow-xs dark:border-slate-800 dark:bg-slate-900">
+              <h3 className="text-base font-bold text-slate-900 dark:text-white">
                 What Each Crawl Inspects
               </h3>
-              <ul className="mt-2 list-disc space-y-1 pl-5 text-xs text-slate-600">
-                <li>HTTP Status codes (`200`, `201`, `404`, `500`, `505`, `520–526`)</li>
+              <ul className="mt-2 list-disc space-y-1 pl-5 text-xs text-slate-600 dark:text-slate-400">
+                <li>
+                  HTTP Status codes (`200`, `201`, `404`, `500`, `505`,
+                  `520–526`)
+                </li>
                 <li>Button same-link match + mismatched button names/links</li>
                 <li>Countdown timers (ticking vs frozen vs expired)</li>
                 <li>Payment gateway links (HTTPS, 404/505, expired session)</li>
-                <li>SEO title, meta description, noindex, empty images, keywords</li>
+                <li>
+                  SEO title, meta description, noindex, empty images, keywords
+                </li>
               </ul>
             </div>
           </div>
