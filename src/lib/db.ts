@@ -818,6 +818,59 @@ export async function saveCrawlResult(
   );
 }
 
+export async function saveCrawlResultsBulk(
+  results: Array<Omit<CrawlResultRecord, "id" | "checked_at">>
+): Promise<void> {
+  if (results.length === 0) return;
+  await ensureSchema();
+
+  if (getDbMode() === "local_json") {
+    const store = readLocalStore();
+    const now = new Date().toISOString();
+    for (const result of results) {
+      const id = store.nextResultId++;
+      store.results.push({
+        ...result,
+        id,
+        checked_at: now,
+      });
+    }
+    writeLocalStore(store);
+    return;
+  }
+
+  await tursoPipeline(
+    results.map((result) => ({
+      sql: `
+        INSERT INTO crawl_results (
+          run_id, target_id, target_name, url, page_loaded, status_code, expected_ok,
+          overall_status, response_time_ms, final_url,
+          console_errors_json, failed_requests_json, buttons_json,
+          timer_json, payment_links_json, error_messages_json
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `,
+      args: [
+        result.run_id,
+        result.target_id,
+        result.target_name,
+        result.url,
+        result.page_loaded ? 1 : 0,
+        result.status_code,
+        result.expected_ok ? 1 : 0,
+        result.overall_status,
+        result.response_time_ms,
+        result.final_url,
+        JSON.stringify(result.console_errors),
+        JSON.stringify(result.failed_requests),
+        JSON.stringify(result.buttons),
+        JSON.stringify(result.timer),
+        JSON.stringify(result.payment_links),
+        JSON.stringify(result.error_messages),
+      ],
+    }))
+  );
+}
+
 export async function finishCrawlRun(
   runId: number,
   status: "completed" | "failed",

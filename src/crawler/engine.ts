@@ -1,9 +1,9 @@
-import { chromium, type Browser, type Page } from "playwright";
+import { chromium, type Browser, type BrowserContext, type Page } from "playwright";
 import {
   createCrawlRun,
   finishCrawlRun,
   listTargets,
-  saveCrawlResult,
+  saveCrawlResultsBulk,
 } from "@/lib/db";
 import { sendEmailReport } from "@/lib/email";
 import {
@@ -56,20 +56,43 @@ const ANTI_BOT_MARKERS = [
   "h-captcha",
 ];
 
+const BLOCKED_RESOURCE_TYPES = new Set(["image", "media", "font"]);
+const BLOCKED_ANALYTICS_HOSTS = [
+  "google-analytics.com",
+  "googletagmanager.com",
+  "connect.facebook.net",
+  "hotjar.com",
+  "clarity.ms",
+];
+
+interface ReachabilityResult {
+  statusCode: number | null;
+  ok: boolean;
+  bodySnippet: string;
+  error: string | null;
+}
+
 export async function launchCrawlerBrowser(): Promise<Browser> {
   const customPath = process.env.PLAYWRIGHT_EXECUTABLE_PATH?.trim();
+  const launchArgs = [
+    "--no-sandbox",
+    "--disable-setuid-sandbox",
+    "--disable-dev-shm-usage",
+    "--disable-gpu",
+  ];
+
   if (customPath) {
     return chromium.launch({
       headless: true,
       executablePath: customPath,
-      args: ["--no-sandbox", "--disable-setuid-sandbox"],
+      args: launchArgs,
     });
   }
 
   try {
     return await chromium.launch({
       headless: true,
-      args: ["--no-sandbox", "--disable-setuid-sandbox"],
+      args: launchArgs,
     });
   } catch {
     for (const channel of ["chrome", "msedge"] as const) {
@@ -77,7 +100,7 @@ export async function launchCrawlerBrowser(): Promise<Browser> {
         return await chromium.launch({
           headless: true,
           channel,
-          args: ["--no-sandbox", "--disable-setuid-sandbox"],
+          args: launchArgs,
         });
       } catch {
         // try next browser
@@ -99,60 +122,64 @@ function parseExpectedStatuses(raw: string): Set<number> {
 
 function normalizeLinkForComparison(rawUrl: string, baseUrl: string): string {
   const resolved = new URL(rawUrl, baseUrl);
-  // Normalize trailing slash on path-only root comparisons while keeping query params intact
   if (resolved.pathname.length > 1 && resolved.pathname.endsWith("/")) {
     resolved.pathname = resolved.pathname.slice(0, -1);
   }
   return resolved.toString();
 }
 
-async function checkUrlReachability(
+function checkUrlReachabilityCached(
   url: string,
-  timeoutMs = 10000
-): Promise<{
-  statusCode: number | null;
-  ok: boolean;
-  bodySnippet: string;
-  error: string | null;
-}> {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  cache: Map<string, Promise<ReachabilityResult>>,
+  timeoutMs = 7000
+): Promise<ReachabilityResult> {
+  const existing = cache.get(url);
+  if (existing) return existing;
 
-  try {
-    const res = await fetch(url, {
-      method: "GET",
-      redirect: "follow",
-      signal: controller.signal,
-      headers: {
-        "User-Agent":
-          "Mozilla/5.0 (compatible; WebQACrawler/1.0; +https://github.com)",
-      },
-    });
-    const text = await res.text();
-    return {
-      statusCode: res.status,
-      ok: res.status >= 200 && res.status < 400,
-      bodySnippet: text.slice(0, 4000).toLowerCase(),
-      error: res.ok ? null : describeHttpStatus(res.status),
-    };
-  } catch (err) {
-    const rawMsg =
-      err instanceof Error ? err.message : "Network request failed";
-    return {
-      statusCode: null,
-      ok: false,
-      bodySnippet: "",
-      error: describeNetworkError(rawMsg),
-    };
-  } finally {
-    clearTimeout(timer);
-  }
+  const promise = (async (): Promise<ReachabilityResult> => {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+
+    try {
+      const res = await fetch(url, {
+        method: "GET",
+        redirect: "follow",
+        signal: controller.signal,
+        headers: {
+          "User-Agent":
+            "Mozilla/5.0 (compatible; WebQACrawler/1.0; +https://github.com)",
+        },
+      });
+      const text = await res.text();
+      return {
+        statusCode: res.status,
+        ok: res.status >= 200 && res.status < 400,
+        bodySnippet: text.slice(0, 4000).toLowerCase(),
+        error: res.ok ? null : describeHttpStatus(res.status),
+      };
+    } catch (err) {
+      const rawMsg =
+        err instanceof Error ? err.message : "Network request failed";
+      return {
+        statusCode: null,
+        ok: false,
+        bodySnippet: "",
+        error: describeNetworkError(rawMsg),
+      };
+    } finally {
+      clearTimeout(timer);
+    }
+  })();
+
+  cache.set(url, promise);
+  return promise;
 }
 
 async function auditButtons(
   page: Page,
   baseUrl: string,
-  target: CrawlTarget
+  target: CrawlTarget,
+  urlCache: Map<string, Promise<ReachabilityResult>>
 ): Promise<ButtonAudit> {
   const rawButtons = await page.evaluate((customSelector) => {
     const selector =
@@ -280,19 +307,31 @@ async function auditButtons(
     }
   }
 
-  // Verify up to 8 unique button destination URLs
+  // Verify up to 8 unique button destination URLs IN PARALLEL (with shared cache)
+  const uniqueToVerify: Array<{ text: string; tag: string; href: string }> = [];
   const seenUrls = new Set<string>();
   for (const item of linksToVerify) {
-    if (seenUrls.has(item.href) || seenUrls.size >= 8) continue;
+    if (seenUrls.has(item.href) || uniqueToVerify.length >= 8) continue;
     seenUrls.add(item.href);
-    const check = await checkUrlReachability(item.href, 8000);
+    uniqueToVerify.push(item);
+  }
+
+  const linkChecks = await Promise.all(
+    uniqueToVerify.map(async (item) => ({
+      item,
+      check: await checkUrlReachabilityCached(item.href, urlCache, 7000),
+    }))
+  );
+
+  for (const { item, check } of linkChecks) {
     if (!check.ok) {
       brokenHrefCount++;
       issues.push({
         text: item.text,
         tag: item.tag,
         href: item.href,
-        reason: check.error || `Button destination returned ${check.statusCode}`,
+        reason:
+          check.error || `Button destination returned ${check.statusCode}`,
       });
     }
   }
@@ -321,7 +360,6 @@ async function auditButtons(
           referenceLink = target.expected_button_link.trim();
         }
       } else {
-        // Use the most frequent link among buttons as the reference link
         const counts = new Map<string, number>();
         for (const l of validLinks) {
           counts.set(l, (counts.get(l) ?? 0) + 1);
@@ -426,7 +464,8 @@ async function auditTimer(
     };
   }
 
-  await page.waitForTimeout(2500);
+  // Wait 1.5 seconds (sufficient for 1-second interval timers to tick)
+  await page.waitForTimeout(1500);
   const second = await readTimer();
   const afterText = second?.text ?? first.text;
 
@@ -455,14 +494,15 @@ async function auditTimer(
     selectorUsed: first.selectorUsed,
     initialText: first.text,
     afterText,
-    message: `Timer appears frozen at "${first.text}" after 2.5s`,
+    message: `Timer appears frozen at "${first.text}" after 1.5s`,
   };
 }
 
 async function auditPaymentLinks(
   page: Page,
   baseUrl: string,
-  customSelector: string | null
+  customSelector: string | null,
+  urlCache: Map<string, Promise<ReachabilityResult>>
 ): Promise<PaymentLinkCheck[]> {
   const candidates = await page.evaluate(
     ({ explicitSel, keywordSource, domains }) => {
@@ -525,12 +565,13 @@ async function auditPaymentLinks(
     }
   );
 
-  const results: PaymentLinkCheck[] = [];
+  const missingOrMalformed: PaymentLinkCheck[] = [];
+  const toCheck: Array<{ label: string; resolvedUrl: string }> = [];
   const seen = new Set<string>();
 
   for (const item of candidates) {
     if (!item.rawUrl) {
-      results.push({
+      missingOrMalformed.push({
         label: item.label,
         url: "(missing URL)",
         statusCode: null,
@@ -545,7 +586,7 @@ async function auditPaymentLinks(
     try {
       resolvedUrl = new URL(item.rawUrl, baseUrl).toString();
     } catch {
-      results.push({
+      missingOrMalformed.push({
         label: item.label,
         url: item.rawUrl,
         statusCode: null,
@@ -558,59 +599,89 @@ async function auditPaymentLinks(
 
     if (seen.has(resolvedUrl)) continue;
     seen.add(resolvedUrl);
-
-    const parsed = new URL(resolvedUrl);
-    const isLocalhost =
-      parsed.hostname === "localhost" || parsed.hostname === "127.0.0.1";
-    const isHttps = parsed.protocol === "https:" || isLocalhost;
-
-    const check = await checkUrlReachability(resolvedUrl, 12000);
-    const expiredMarker = EXPIRED_PAYMENT_MARKERS.find((m) =>
-      check.bodySnippet.includes(m)
-    );
-
-    let error: string | null = null;
-    if (!isHttps) {
-      error = "Insecure HTTP payment link (must use HTTPS)";
-    } else if (!check.ok) {
-      error =
-        check.error ||
-        `Payment link failed with HTTP ${check.statusCode ?? "error"}`;
-    } else if (expiredMarker) {
-      error = `Payment gateway reports "${expiredMarker}"`;
-    }
-
-    results.push({
-      label: item.label,
-      url: resolvedUrl,
-      statusCode: check.statusCode,
-      ok: error === null,
-      isHttps,
-      error,
-    });
+    toCheck.push({ label: item.label, resolvedUrl });
   }
 
-  return results;
+  // Check all unique payment URLs IN PARALLEL (reusing shared cache)
+  const checked = await Promise.all(
+    toCheck.map(async ({ label, resolvedUrl }) => {
+      const parsed = new URL(resolvedUrl);
+      const isLocalhost =
+        parsed.hostname === "localhost" || parsed.hostname === "127.0.0.1";
+      const isHttps = parsed.protocol === "https:" || isLocalhost;
+
+      const check = await checkUrlReachabilityCached(
+        resolvedUrl,
+        urlCache,
+        8000
+      );
+      const expiredMarker = EXPIRED_PAYMENT_MARKERS.find((m) =>
+        check.bodySnippet.includes(m)
+      );
+
+      let error: string | null = null;
+      if (!isHttps) {
+        error = "Insecure HTTP payment link (must use HTTPS)";
+      } else if (!check.ok) {
+        error =
+          check.error ||
+          `Payment link failed with HTTP ${check.statusCode ?? "error"}`;
+      } else if (expiredMarker) {
+        error = `Payment gateway reports "${expiredMarker}"`;
+      }
+
+      return {
+        label,
+        url: resolvedUrl,
+        statusCode: check.statusCode,
+        ok: error === null,
+        isHttps,
+        error,
+      };
+    })
+  );
+
+  return [...missingOrMalformed, ...checked];
 }
 
 async function crawlSingleTarget(
-  browser: Browser,
+  context: BrowserContext,
   target: CrawlTarget,
-  runId: number
+  runId: number,
+  urlCache: Map<string, Promise<ReachabilityResult>>
 ): Promise<Omit<CrawlResultRecord, "id" | "checked_at">> {
   const expectedSet = parseExpectedStatuses(target.expected_statuses);
   const maxAttempts = 2;
 
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
-    const context = await browser.newContext({
-      userAgent:
-        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
-    });
     const page = await context.newPage();
     const startMs = Date.now();
 
     const consoleErrors: string[] = [];
     const failedRequests: Array<{ url: string; status: number }> = [];
+
+    // Fulfill heavy media/fonts/analytics with empty 200 responses so pages
+    // load 3-5x faster without triggering browser ERR_FAILED console errors.
+    await page.route("**/*", (route) => {
+      const req = route.request();
+      const type = req.resourceType();
+      if (BLOCKED_RESOURCE_TYPES.has(type)) {
+        return route.fulfill({
+          status: 200,
+          contentType: "application/octet-stream",
+          body: "",
+        });
+      }
+      const reqUrl = req.url();
+      if (BLOCKED_ANALYTICS_HOSTS.some((h) => reqUrl.includes(h))) {
+        return route.fulfill({
+          status: 200,
+          contentType: "application/javascript",
+          body: "",
+        });
+      }
+      return route.continue();
+    });
 
     page.on("console", (msg) => {
       if (msg.type() === "error") {
@@ -630,10 +701,17 @@ async function crawlSingleTarget(
     try {
       const response = await page.goto(target.url, {
         waitUntil: "domcontentloaded",
-        timeout: 25000,
+        timeout: 15000,
       });
 
-      await page.waitForTimeout(800);
+      // Brief hydration wait only when inspecting DOM elements
+      if (
+        target.check_buttons === 1 ||
+        target.check_timers === 1 ||
+        target.check_payment_links === 1
+      ) {
+        await page.waitForTimeout(300);
+      }
 
       const statusCode = response ? response.status() : null;
       const responseTimeMs = Date.now() - startMs;
@@ -669,7 +747,7 @@ async function crawlSingleTarget(
       const isHtmlPage =
         contentType.includes("text/html") || bodyLower.length > 0;
 
-      let buttons: ButtonAudit = {
+      const defaultButtons: ButtonAudit = {
         total: 0,
         visible: 0,
         disabled: 0,
@@ -681,60 +759,60 @@ async function crawlSingleTarget(
         buttonsFound: [],
         issues: [],
       };
-      if (target.check_buttons === 1 && isHtmlPage && expectedOk) {
-        buttons = await auditButtons(page, finalUrl, target);
-        if (buttons.sameLinkStatus === "mismatched") {
-          const details = buttons.mismatchedButtons
-            .map((m) => `"${m.name}" -> ${m.link}`)
-            .join("; ");
-          errorMessages.push(
-            `Buttons do NOT all contain the same link (${details})`
-          );
-        }
-        if (buttons.brokenHrefCount > 0) {
-          errorMessages.push(
-            `${buttons.brokenHrefCount} button destination link(s) failed`
-          );
-        }
-        if (buttons.disabled > 0) {
-          errorMessages.push(`${buttons.disabled} disabled button(s) detected`);
-        }
-        if (buttons.emptyLabel > 0) {
-          errorMessages.push(
-            `${buttons.emptyLabel} visible button(s) have empty labels`
-          );
-        }
-      }
-
-      let timer: TimerAudit = {
+      const defaultTimer: TimerAudit = {
         status: "skipped",
         selectorUsed: null,
         initialText: null,
         afterText: null,
         message: "Timer check disabled for this target",
       };
-      if (target.check_timers === 1 && isHtmlPage && expectedOk) {
-        timer = await auditTimer(page, target.timer_selector);
-        if (timer.status === "frozen" || timer.status === "expired") {
-          errorMessages.push(timer.message);
-        } else if (timer.status === "not_found" && target.timer_selector) {
-          errorMessages.push(timer.message);
-        }
+
+      // Run button, timer, and payment-link audits IN PARALLEL
+      const [buttons, timer, paymentLinks] = await Promise.all([
+        target.check_buttons === 1 && isHtmlPage && expectedOk
+          ? auditButtons(page, finalUrl, target, urlCache)
+          : Promise.resolve(defaultButtons),
+        target.check_timers === 1 && isHtmlPage && expectedOk
+          ? auditTimer(page, target.timer_selector)
+          : Promise.resolve(defaultTimer),
+        target.check_payment_links === 1 && isHtmlPage && expectedOk
+          ? auditPaymentLinks(page, finalUrl, target.payment_selector, urlCache)
+          : Promise.resolve([] as PaymentLinkCheck[]),
+      ]);
+
+      if (buttons.sameLinkStatus === "mismatched") {
+        const details = buttons.mismatchedButtons
+          .map((m) => `"${m.name}" -> ${m.link}`)
+          .join("; ");
+        errorMessages.push(
+          `Buttons do NOT all contain the same link (${details})`
+        );
+      }
+      if (buttons.brokenHrefCount > 0) {
+        errorMessages.push(
+          `${buttons.brokenHrefCount} button destination link(s) failed`
+        );
+      }
+      if (buttons.disabled > 0) {
+        errorMessages.push(`${buttons.disabled} disabled button(s) detected`);
+      }
+      if (buttons.emptyLabel > 0) {
+        errorMessages.push(
+          `${buttons.emptyLabel} visible button(s) have empty labels`
+        );
       }
 
-      let paymentLinks: PaymentLinkCheck[] = [];
-      if (target.check_payment_links === 1 && isHtmlPage && expectedOk) {
-        paymentLinks = await auditPaymentLinks(
-          page,
-          finalUrl,
-          target.payment_selector
+      if (timer.status === "frozen" || timer.status === "expired") {
+        errorMessages.push(timer.message);
+      } else if (timer.status === "not_found" && target.timer_selector) {
+        errorMessages.push(timer.message);
+      }
+
+      const brokenPayments = paymentLinks.filter((p) => !p.ok);
+      for (const bp of brokenPayments) {
+        errorMessages.push(
+          `Payment link "${bp.label}" failed: ${bp.error || bp.statusCode}`
         );
-        const brokenPayments = paymentLinks.filter((p) => !p.ok);
-        for (const bp of brokenPayments) {
-          errorMessages.push(
-            `Payment link "${bp.label}" failed: ${bp.error || bp.statusCode}`
-          );
-        }
       }
 
       let overallStatus: "pass" | "warning" | "fail" = "pass";
@@ -765,7 +843,7 @@ async function crawlSingleTarget(
     } catch (err) {
       const msg = err instanceof Error ? err.message : "Unknown crawl error";
       if (attempt < maxAttempts) {
-        await new Promise((r) => setTimeout(r, 2000 * attempt));
+        await new Promise((r) => setTimeout(r, 1000 * attempt));
         continue;
       }
       return {
@@ -804,7 +882,7 @@ async function crawlSingleTarget(
         error_messages: [`Page failed to load: ${describeNetworkError(msg)}`],
       };
     } finally {
-      await context.close();
+      await page.close();
     }
   }
 
@@ -823,30 +901,48 @@ export async function runFullCrawl(triggerSource = "manual_local"): Promise<{
   const runId = await createCrawlRun(triggerSource, targets.length);
 
   let browser: Browser | null = null;
-  const savedResults: CrawlResultRecord[] = [];
+  const orderedResults: Array<Omit<CrawlResultRecord, "id" | "checked_at">> =
+    new Array(targets.length);
   let passedCount = 0;
   let failedCount = 0;
 
   try {
     browser = await launchCrawlerBrowser();
+    const sharedContext = await browser.newContext({
+      userAgent:
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+    });
 
-    for (const target of targets) {
-      const result = await crawlSingleTarget(browser, target, runId);
-      await saveCrawlResult(result);
+    const urlCache = new Map<string, Promise<ReachabilityResult>>();
+    const concurrency = Math.min(4, Math.max(1, targets.length));
+    let nextIndex = 0;
 
-      if (result.overall_status === "fail") {
+    const worker = async () => {
+      while (true) {
+        const idx = nextIndex++;
+        if (idx >= targets.length) break;
+        const result = await crawlSingleTarget(
+          sharedContext,
+          targets[idx],
+          runId,
+          urlCache
+        );
+        orderedResults[idx] = result;
+      }
+    };
+
+    await Promise.all(Array.from({ length: concurrency }, () => worker()));
+    await sharedContext.close();
+
+    for (const r of orderedResults) {
+      if (r.overall_status === "fail") {
         failedCount++;
       } else {
         passedCount++;
       }
-
-      savedResults.push({
-        ...result,
-        id: 0,
-        checked_at: new Date().toISOString(),
-      });
     }
 
+    await saveCrawlResultsBulk(orderedResults);
     await finishCrawlRun(runId, "completed", passedCount, failedCount);
   } catch (err) {
     await finishCrawlRun(runId, "failed", passedCount, failedCount);
@@ -856,6 +952,12 @@ export async function runFullCrawl(triggerSource = "manual_local"): Promise<{
       await browser.close();
     }
   }
+
+  const savedResults: CrawlResultRecord[] = orderedResults.map((r) => ({
+    ...r,
+    id: 0,
+    checked_at: new Date().toISOString(),
+  }));
 
   let telegramSent = false;
   try {
