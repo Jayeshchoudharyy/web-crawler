@@ -59,7 +59,7 @@ export function buildCrawlEmailReport(params: {
         ? `Loaded (${describeHttpStatus(r.status_code)}, ${r.response_time_ms}ms)`
         : `Failed to Load (${describeHttpStatus(r.status_code)})`;
 
-      // Button same-link summary (Payment links + Other links separately)
+      // Button same-link summary (Payment link buttons only)
       const partsHtml: string[] = [];
       const partsText: string[] = [];
 
@@ -91,41 +91,11 @@ export function buildCrawlEmailReport(params: {
               .map((m) => `"${m.name}" -> ${m.link}`)
               .join(", ")
         );
-      }
-
-      if (r.buttons.sameLinkStatus === "all_matched") {
+      } else {
         partsHtml.push(
-          `<span style="color:#047857;font-weight:600;">Other Button Links ALL MATCH:</span> <a href="${escapeHtml(r.buttons.matchedLink || "#")}">${escapeHtml(r.buttons.matchedLink || "")}</a>`
+          `<span style="color:#64748b;">No payment link buttons on page (no error)</span>`
         );
-        partsText.push(`Other Button Links MATCH -> ${r.buttons.matchedLink}`);
-      } else if (r.buttons.sameLinkStatus === "mismatched") {
-        const mismatchRows = r.buttons.mismatchedButtons
-          .map(
-            (m) =>
-              `<li><strong>${escapeHtml(m.name)}</strong> → <code>${escapeHtml(m.link)}</code></li>`
-          )
-          .join("");
-        partsHtml.push(
-          `<span style="color:#be123c;font-weight:600;">Other Button Links DO NOT MATCH</span>` +
-            (r.buttons.matchedLink
-              ? `<br/><strong>Matched Link:</strong> <code>${escapeHtml(r.buttons.matchedLink)}</code>`
-              : "") +
-            `<ul style="margin:4px 0 0 18px;padding:0;color:#be123c;">${mismatchRows}</ul>`
-        );
-        partsText.push(
-          `OTHER BUTTON LINKS MISMATCH (Expected: ${r.buttons.matchedLink || "none"}): ` +
-            r.buttons.mismatchedButtons
-              .map((m) => `"${m.name}" -> ${m.link}`)
-              .join(", ")
-        );
-      } else if (
-        r.buttons.sameLinkStatus === "no_links" &&
-        partsHtml.length === 0
-      ) {
-        partsHtml.push(
-          `<span style="color:#64748b;">No external links on buttons</span>`
-        );
-        partsText.push("No external links on buttons");
+        partsText.push("No payment link buttons on page");
       }
 
       const buttonSummaryHtml =

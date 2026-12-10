@@ -343,7 +343,7 @@ export function ResultsSection({
                         ? "All linked buttons match"
                         : r.buttons.sameLinkStatus === "mismatched"
                           ? `${r.buttons.mismatchedButtons.length} mismatched`
-                          : "No external links on buttons"}
+                          : "Ignored (payment links only)"}
                     </p>
                     {r.buttons.buttonsFound.length > 0 && (
                       <button

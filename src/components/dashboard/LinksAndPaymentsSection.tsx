@@ -95,7 +95,7 @@ export function LinkMonitoringSection({
                           ? `Payment Links Match (${r.buttons.paymentButtonsFound?.length ?? 0})`
                           : r.buttons.sameLinkStatus === "all_matched"
                             ? "All Other Buttons Match"
-                            : "No Linked Buttons"}
+                            : "No Payment Buttons"}
                   </span>
                 </div>
 

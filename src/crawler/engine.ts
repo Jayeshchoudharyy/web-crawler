@@ -356,11 +356,13 @@ async function auditButtons(
         (normalized.startsWith("http://") || normalized.startsWith("https://"))
       ) {
         const displayName = btn.text || `(link ${btn.tag})`;
-        linksToVerify.push({
-          text: displayName,
-          tag: btn.tag,
-          href: normalized,
-        });
+        if (isPaymentLinkButton(normalized, displayName)) {
+          linksToVerify.push({
+            text: displayName,
+            tag: btn.tag,
+            href: normalized,
+          });
+        }
         linkedButtons.push({
           name: displayName,
           link: normalized,
@@ -406,12 +408,9 @@ async function auditButtons(
     }
   }
 
-  // Split linked buttons into Payment Links vs Other Button Links
+  // Split out payment-link buttons; non-payment buttons do not trigger link errors
   const paymentButtonsFound = linkedButtons.filter((b) =>
     isPaymentLinkButton(b.link, b.name)
-  );
-  const otherButtonsFound = linkedButtons.filter(
-    (b) => !isPaymentLinkButton(b.link, b.name)
   );
 
   const findReferenceLink = (
@@ -440,7 +439,7 @@ async function auditButtons(
     return best;
   };
 
-  // 1. Check all Payment Button Links share the exact same payment URL
+  // Check only Payment Button Links (if any exist on page) share the exact same payment URL
   let paymentSameLinkStatus: "all_matched" | "mismatched" | "none" = "none";
   let paymentMatchedLink: string | null = null;
   const paymentMismatchedButtons: MismatchedButton[] = [];
@@ -464,30 +463,10 @@ async function auditButtons(
       paymentMismatchedButtons.length === 0 ? "all_matched" : "mismatched";
   }
 
-  // 2. Check all Other Button Links (that actually have links) share the same URL
-  let sameLinkStatus: ButtonAudit["sameLinkStatus"] = "skipped";
-  let matchedLink: string | null = null;
+  // Non-payment buttons are intentionally ignored (payment-link-only validation)
+  const sameLinkStatus: ButtonAudit["sameLinkStatus"] = "skipped";
+  const matchedLink: string | null = null;
   const mismatchedButtons: MismatchedButton[] = [];
-
-  if (target.check_same_button_link === 1) {
-    if (otherButtonsFound.length === 0) {
-      sameLinkStatus = "no_links";
-    } else {
-      const expectedOverride =
-        target.expected_button_link &&
-        !isPaymentLinkButton(target.expected_button_link, "")
-          ? target.expected_button_link
-          : null;
-      matchedLink = findReferenceLink(otherButtonsFound, expectedOverride);
-      for (const btn of otherButtonsFound) {
-        if (btn.link !== matchedLink) {
-          mismatchedButtons.push({ name: btn.name, link: btn.link });
-        }
-      }
-      sameLinkStatus =
-        mismatchedButtons.length === 0 ? "all_matched" : "mismatched";
-    }
-  }
 
   return {
     total: rawButtons.length,
@@ -1222,17 +1201,9 @@ async function crawlSingleTarget(
             `Payment links do NOT all match (${buttons.paymentMatchedLink} expected; mismatched: ${details})`
           );
         }
-        if (buttons.sameLinkStatus === "mismatched") {
-          const details = buttons.mismatchedButtons
-            .map((m) => `"${m.name}" -> ${m.link}`)
-            .join("; ");
-          errorMessages.push(
-            `Button links do NOT all match (${buttons.matchedLink} expected; mismatched: ${details})`
-          );
-        }
         if (buttons.brokenHrefCount > 0) {
           errorMessages.push(
-            `${buttons.brokenHrefCount} button destination link(s) failed`
+            `${buttons.brokenHrefCount} payment button destination link(s) failed`
           );
         }
 
