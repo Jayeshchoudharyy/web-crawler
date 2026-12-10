@@ -108,9 +108,9 @@ export function ScheduledAutomationSection({
             <code className="rounded bg-[var(--bg-surface-secondary)] px-1.5 py-0.5">
               vercel.json
             </code>{" "}
-            with zero GitHub Actions dependency (scheduled daily at 04:23 UTC,
-            and you can trigger extra runs anytime via HTTP GET/POST to{" "}
-            <code>/api/cron/crawl</code>).
+            with zero GitHub Actions dependency (scheduled twice daily at 9:00 AM
+            &amp; 21:00 IST / 03:30 &amp; 15:30 UTC, and you can trigger extra
+            runs anytime via HTTP GET/POST to <code>/api/cron/crawl</code>).
           </p>
           <p className="mt-2 text-xs font-semibold text-[#10B981]">
             Next Scheduled Run: {getNextScheduledCrawlText()}

@@ -3,8 +3,12 @@
   "framework": "nextjs",
   "crons": [
     {
-      "path": "/api/cron/crawl",
-      "schedule": "23 4 * * *"
+      "path": "/api/cron/crawl?slot=morning",
+      "schedule": "30 3 * * *"
+    },
+    {
+      "path": "/api/cron/crawl?slot=evening",
+      "schedule": "30 15 * * *"
     }
   ]
 }

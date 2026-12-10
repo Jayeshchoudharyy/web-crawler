@@ -58,24 +58,31 @@ export function filterByTimeRange<T>(
 
 export function getNextScheduledCrawlText(): string {
   const now = new Date();
+  const utcSlots: Array<[number, number]> = [
+    [3, 30], // 09:00 AM IST
+    [15, 30], // 21:00 (9:00 PM) IST
+  ];
   const candidates: Date[] = [];
   for (const offsetDay of [0, 1]) {
-    const d = new Date(
-      Date.UTC(
-        now.getUTCFullYear(),
-        now.getUTCMonth(),
-        now.getUTCDate() + offsetDay,
-        4,
-        23,
-        0
-      )
-    );
-    if (d.getTime() > now.getTime()) {
-      candidates.push(d);
+    for (const [hour, minute] of utcSlots) {
+      const d = new Date(
+        Date.UTC(
+          now.getUTCFullYear(),
+          now.getUTCMonth(),
+          now.getUTCDate() + offsetDay,
+          hour,
+          minute,
+          0
+        )
+      );
+      if (d.getTime() > now.getTime()) {
+        candidates.push(d);
+      }
     }
   }
+  candidates.sort((a, b) => a.getTime() - b.getTime());
   const next = candidates[0];
-  if (!next) return "04:23 UTC";
+  if (!next) return "09:00 & 21:00 IST";
   const diffMin = Math.max(1, Math.round((next.getTime() - now.getTime()) / 60000));
   const hrs = Math.floor(diffMin / 60);
   const mins = diffMin % 60;

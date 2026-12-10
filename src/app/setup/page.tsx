@@ -85,17 +85,20 @@ SMTP_PASS=your-16-char-app-password`}
           </li>
           <li>
             <code>vercel.json</code> automatically schedules{" "}
-            <code>/api/cron/crawl</code> daily (04:23 UTC) using your built-in
-            self-crawler, and clicking{" "}
+            <code>/api/cron/crawl</code> twice daily at{" "}
+            <strong className="text-[var(--text-primary)]">9:00 AM IST</strong>{" "}
+            (03:30 UTC) and{" "}
+            <strong className="text-[var(--text-primary)]">21:00 IST</strong>{" "}
+            (15:30 UTC) using your built-in self-crawler, and clicking{" "}
             <strong className="text-[var(--text-primary)]">
               Run Crawl Now
             </strong>{" "}
             executes immediately on Vercel without any GitHub token!
           </li>
           <li>
-            If you want a second daily scheduled run on the Vercel Hobby plan,
-            point a free HTTP cron ping (e.g. cron-job.org) to{" "}
-            <code>https://your-app.vercel.app/api/cron/crawl</code>.
+            You can also trigger extra on-demand runs anytime by calling{" "}
+            <code>https://your-app.vercel.app/api/cron/crawl</code> from any
+            HTTP client or cron service.
           </li>
         </ol>
       </section>
