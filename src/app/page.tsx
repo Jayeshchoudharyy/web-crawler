@@ -20,6 +20,7 @@ async function DashboardLoader() {
   let savedLists: SavedLinkList[] = [];
   let alertEmail = "";
   let perfThresholdMs = 2500;
+  let requestTimeoutMs = 10000;
   let initialError: string | null = null;
 
   try {
@@ -32,6 +33,7 @@ async function DashboardLoader() {
     savedLists = snap.savedLists;
     alertEmail = snap.alertEmail;
     perfThresholdMs = snap.perfThresholdMs;
+    requestTimeoutMs = snap.requestTimeoutMs;
   } catch (err) {
     initialError =
       err instanceof Error
@@ -52,6 +54,7 @@ async function DashboardLoader() {
       initialSavedLists={savedLists}
       initialAlertEmail={alertEmail}
       initialPerfThresholdMs={perfThresholdMs}
+      initialRequestTimeoutMs={requestTimeoutMs}
       initialError={initialError}
       isVercelWithoutTurso={isVercelWithoutTurso}
       emailProvider={getEmailProviderName()}

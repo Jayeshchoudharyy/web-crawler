@@ -4,6 +4,7 @@ import {
   finishCrawlRun,
   getDbMode,
   getPerfThresholdMs,
+  getRequestTimeoutMs,
   getTargetById,
   getTargetsByIds,
   listTargets,
@@ -88,53 +89,140 @@ function normalizeLinkForComparison(rawUrl: string, baseUrl: string): string {
   return resolved.toString();
 }
 
+function buildCombinedSignal(
+  timeoutMs: number,
+  jobSignal?: AbortSignal
+): AbortSignal {
+  const timeoutSignal = AbortSignal.timeout(timeoutMs);
+  return jobSignal
+    ? AbortSignal.any([jobSignal, timeoutSignal])
+    : timeoutSignal;
+}
+
+async function readBodyWithByteLimit(
+  response: Response,
+  maxBytes: number
+): Promise<string> {
+  if (!response.body) return "";
+  const reader = response.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let received = 0;
+
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      chunks.push(value);
+      received += value.byteLength;
+      if (received >= maxBytes) {
+        await reader.cancel().catch(() => {});
+        break;
+      }
+    }
+  } finally {
+    reader.releaseLock();
+  }
+
+  return Buffer.concat(chunks, received).toString("utf8");
+}
+
+function formatTimeoutOrNetworkError(
+  err: unknown,
+  timeoutMs: number
+): string {
+  if (err instanceof Error) {
+    if (err.name === "TimeoutError" || err.name === "AbortError") {
+      return `Request timed out after ${timeoutMs}ms`;
+    }
+    return describeNetworkError(err.message);
+  }
+  return "Network request failed";
+}
+
 function checkUrlReachabilityCached(
   url: string,
   cache: Map<string, Promise<ReachabilityResult>>,
-  timeoutMs = 6000
+  timeoutMs = 3500,
+  needBody = false,
+  jobSignal?: AbortSignal
 ): Promise<ReachabilityResult> {
-  const existing = cache.get(url);
+  const cacheKey = `${needBody ? "B" : "H"}:${url}`;
+  const existing = cache.get(cacheKey) || (!needBody ? cache.get(`B:${url}`) : undefined);
   if (existing) return existing;
 
   const promise = (async (): Promise<ReachabilityResult> => {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), timeoutMs);
     const startMs = Date.now();
-
     try {
+      // Fast HEAD probe first when only status/availability is needed
+      if (!needBody) {
+        try {
+          const headRes = await fetch(url, {
+            method: "HEAD",
+            redirect: "follow",
+            signal: buildCombinedSignal(timeoutMs, jobSignal),
+            headers: { "User-Agent": USER_AGENT },
+          });
+          await headRes.body?.cancel().catch(() => {});
+          if (
+            headRes.status !== 405 &&
+            headRes.status !== 403 &&
+            headRes.status !== 501
+          ) {
+            return {
+              statusCode: headRes.status,
+              ok: headRes.status >= 200 && headRes.status < 400,
+              bodySnippet: "",
+              durationMs: Date.now() - startMs,
+              error: headRes.ok ? null : describeHttpStatus(headRes.status),
+            };
+          }
+        } catch {
+          // Fall through to GET probe if HEAD is blocked/rejected by server
+        }
+      }
+
       const res = await fetch(url, {
         method: "GET",
         redirect: "follow",
-        signal: controller.signal,
+        signal: buildCombinedSignal(timeoutMs, jobSignal),
         headers: {
           "User-Agent": USER_AGENT,
           Accept: "text/html,application/xhtml+xml,*/*;q=0.8",
         },
       });
-      const text = await res.text();
+
+      if (!needBody || !res.ok) {
+        // Release socket immediately without buffering full response body
+        await res.body?.cancel().catch(() => {});
+        return {
+          statusCode: res.status,
+          ok: res.status >= 200 && res.status < 400,
+          bodySnippet: "",
+          durationMs: Date.now() - startMs,
+          error: res.ok ? null : describeHttpStatus(res.status),
+        };
+      }
+
+      const text = await readBodyWithByteLimit(res, 64 * 1024);
       return {
         statusCode: res.status,
         ok: res.status >= 200 && res.status < 400,
         bodySnippet: text.slice(0, 4000).toLowerCase(),
         durationMs: Date.now() - startMs,
-        error: res.ok ? null : describeHttpStatus(res.status),
+        error: null,
       };
     } catch (err) {
-      const rawMsg =
-        err instanceof Error ? err.message : "Network request failed";
       return {
         statusCode: null,
         ok: false,
         bodySnippet: "",
         durationMs: Date.now() - startMs,
-        error: describeNetworkError(rawMsg),
+        error: formatTimeoutOrNetworkError(err, timeoutMs),
       };
-    } finally {
-      clearTimeout(timer);
     }
   })();
 
-  cache.set(url, promise);
+  cache.set(cacheKey, promise);
   return promise;
 }
 
@@ -649,7 +737,8 @@ async function auditPaymentLinks(
       const check = await checkUrlReachabilityCached(
         resolvedUrl,
         urlCache,
-        7000
+        5000,
+        true
       );
       const expiredMarker = EXPIRED_PAYMENT_MARKERS.find((m) =>
         check.bodySnippet.includes(m)
@@ -684,21 +773,21 @@ async function crawlSingleTarget(
   target: CrawlTarget,
   runId: number,
   urlCache: Map<string, Promise<ReachabilityResult>>,
-  perfThresholdMs: number
+  perfThresholdMs: number,
+  requestTimeoutMs: number,
+  jobSignal: AbortSignal
 ): Promise<Omit<CrawlResultRecord, "id" | "checked_at">> {
   const expectedSet = parseExpectedStatuses(target.expected_statuses);
   const maxAttempts = 2;
 
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
     const startMs = Date.now();
-    const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 20000);
 
     try {
       const response = await fetch(target.url, {
         method: "GET",
         redirect: "follow",
-        signal: controller.signal,
+        signal: buildCombinedSignal(requestTimeoutMs, jobSignal),
         headers: {
           "User-Agent": USER_AGENT,
           Accept:
@@ -706,18 +795,25 @@ async function crawlSingleTarget(
         },
       });
       const ttfbMs = Date.now() - startMs;
-      const html = await response.text();
-      clearTimeout(timeout);
 
-      const parseStart = Date.now();
       const statusCode = response.status;
       const finalUrl = response.url || target.url;
       const expectedOk = expectedSet.has(statusCode);
       const pageLoaded = statusCode < 400;
-
       const contentType = response.headers.get("content-type") || "";
+      const maybeHtml =
+        expectedOk &&
+        (contentType.includes("text/html") ||
+          contentType === "" ||
+          contentType.includes("application/xhtml"));
+
+      const html = maybeHtml
+        ? await readBodyWithByteLimit(response, 512 * 1024)
+        : (await response.body?.cancel().catch(() => {}), "");
       const isHtmlPage =
-        contentType.includes("text/html") || /<html|<body|<div/i.test(html);
+        maybeHtml &&
+        (contentType.includes("text/html") || /<html|<body|<div/i.test(html));
+      const parseStart = Date.now();
       const htmlLower = html.toLowerCase();
 
       const errorMessages: string[] = [];
@@ -1186,12 +1282,11 @@ async function crawlSingleTarget(
         error_messages: errorMessages,
       };
     } catch (err) {
-      clearTimeout(timeout);
-      const msg = err instanceof Error ? err.message : "Unknown crawl error";
-      if (attempt < maxAttempts) {
-        await new Promise((r) => setTimeout(r, 400 * attempt));
+      if (attempt < maxAttempts && !jobSignal.aborted) {
+        await new Promise((r) => setTimeout(r, 350 * attempt));
         continue;
       }
+      const errText = formatTimeoutOrNetworkError(err, requestTimeoutMs);
       return {
         run_id: runId,
         target_id: target.id,
@@ -1253,7 +1348,7 @@ async function crawlSingleTarget(
           clsScore: null,
           slowRequests: [],
         },
-        error_messages: [`Page failed to load: ${describeNetworkError(msg)}`],
+        error_messages: [`Page failed to load: ${errText}`],
       };
     }
   }
@@ -1288,8 +1383,12 @@ export async function runFullCrawl(
   console.log(
     `[WebQA Self-Crawler] DB mode: ${dbMode} | Targets: ${targets.length} | Trigger: ${triggerSource}`
   );
-  const perfThresholdMs = await getPerfThresholdMs();
+  const [perfThresholdMs, requestTimeoutMs] = await Promise.all([
+    getPerfThresholdMs(),
+    getRequestTimeoutMs(),
+  ]);
   const runId = await createCrawlRun(triggerSource, targets.length);
+  const jobDeadlineSignal = AbortSignal.timeout(48000);
 
   const orderedResults: Array<Omit<CrawlResultRecord, "id" | "checked_at">> =
     new Array(targets.length);
@@ -1298,7 +1397,7 @@ export async function runFullCrawl(
 
   try {
     const urlCache = new Map<string, Promise<ReachabilityResult>>();
-    const concurrency = Math.min(8, Math.max(1, targets.length));
+    const concurrency = Math.min(10, Math.max(1, targets.length));
     let nextIndex = 0;
 
     const worker = async () => {
@@ -1309,7 +1408,9 @@ export async function runFullCrawl(
           targets[idx],
           runId,
           urlCache,
-          perfThresholdMs
+          perfThresholdMs,
+          requestTimeoutMs,
+          jobDeadlineSignal
         );
       }
     };

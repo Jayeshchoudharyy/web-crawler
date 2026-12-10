@@ -426,7 +426,11 @@ interface SettingsSectionProps {
   emailProvider: "resend" | "smtp" | "none";
   telegramConfigured: boolean;
   perfThresholdMs: number;
-  onSaveThreshold: (ms: number) => Promise<void>;
+  requestTimeoutMs: number;
+  onSavePerformanceSettings: (
+    perfThresholdMs: number,
+    requestTimeoutMs?: number
+  ) => Promise<void>;
 }
 
 export function SettingsSection({
@@ -434,11 +438,13 @@ export function SettingsSection({
   emailProvider,
   telegramConfigured,
   perfThresholdMs,
-  onSaveThreshold,
+  requestTimeoutMs,
+  onSavePerformanceSettings,
 }: SettingsSectionProps) {
   const [thresholdInput, setThresholdInput] = useState(
     String(perfThresholdMs)
   );
+  const [timeoutInput, setTimeoutInput] = useState(String(requestTimeoutMs));
   const [saving, setSaving] = useState(false);
 
   return (
@@ -488,37 +494,67 @@ export function SettingsSection({
             e.preventDefault();
             setSaving(true);
             try {
-              await onSaveThreshold(Number(thresholdInput));
+              await onSavePerformanceSettings(
+                Number(thresholdInput),
+                Number(timeoutInput)
+              );
             } finally {
               setSaving(false);
             }
           }}
-          className="mt-6 flex flex-wrap items-center gap-3 border-t border-[var(--border-subtle)] pt-5 text-xs"
+          className="mt-6 space-y-4 border-t border-[var(--border-subtle)] pt-5 text-xs"
         >
-          <label className="font-semibold text-[var(--text-primary)]">
-            Slow Page Warning Threshold (ms):
-          </label>
-          <input
-            type="number"
-            min={200}
-            max={30000}
-            value={thresholdInput}
-            onChange={(e) => setThresholdInput(e.target.value)}
-            className="w-28 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface-secondary)] px-3 py-1.5 font-mono text-[var(--text-primary)]"
-          />
-          <button
-            type="submit"
-            disabled={saving}
-            className="rounded-lg bg-[#7047F5] px-4 py-1.5 font-semibold text-white hover:bg-[#8B5CF6] cursor-pointer"
-          >
-            {saving ? "Saving..." : "Save Settings"}
-          </button>
-          <Link
-            href="/setup"
-            className="ml-auto font-semibold text-[#7047F5] hover:underline"
-          >
-            Open Cloud Deployment Guide →
-          </Link>
+          <div className="grid gap-4 sm:grid-cols-2">
+            <div>
+              <label className="mb-1 block font-semibold text-[var(--text-primary)]">
+                Slow Page Warning Threshold (ms)
+              </label>
+              <input
+                type="number"
+                min={200}
+                max={30000}
+                value={thresholdInput}
+                onChange={(e) => setThresholdInput(e.target.value)}
+                className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface-secondary)] px-3 py-2 font-mono text-[var(--text-primary)]"
+              />
+              <p className="mt-1 text-[11px] text-[var(--text-secondary)]">
+                Pages slower than this trigger a high load time error.
+              </p>
+            </div>
+            <div>
+              <label className="mb-1 block font-semibold text-[var(--text-primary)]">
+                HTTP Request / Response Timeout (ms)
+              </label>
+              <input
+                type="number"
+                min={2000}
+                max={30000}
+                value={timeoutInput}
+                onChange={(e) => setTimeoutInput(e.target.value)}
+                className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface-secondary)] px-3 py-2 font-mono text-[var(--text-primary)]"
+              />
+              <p className="mt-1 text-[11px] text-[var(--text-secondary)]">
+                Uses AbortSignal.timeout + HEAD probes &amp; 512KB stream caps
+                for fast socket reuse.
+              </p>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-3">
+            <button
+              type="submit"
+              disabled={saving}
+              className="rounded-lg bg-[#7047F5] px-4 py-2 font-semibold text-white hover:bg-[#8B5CF6] cursor-pointer"
+            >
+              {saving ? "Saving..." : "Save Req/Resp Settings"}
+            </button>
+            <Link
+              href="/setup"
+              className="ml-auto font-semibold text-[#7047F5] hover:underline"
+            >
+              Open Cloud Deployment Guide →
+            </Link>
+          </div>
         </form>
       </div>
     </div>

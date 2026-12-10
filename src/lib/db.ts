@@ -22,6 +22,7 @@ interface LocalStore {
   nextListId?: number;
   alertEmail?: string;
   perfThresholdMs?: number;
+  requestTimeoutMs?: number;
   targets: CrawlTarget[];
   runs: CrawlRunRecord[];
   results: CrawlResultRecord[];
@@ -423,6 +424,7 @@ function readLocalStore(): LocalStore {
       nextListId: 1,
       alertEmail: process.env.ALERT_EMAIL_TO?.trim() || "",
       perfThresholdMs: 2500,
+      requestTimeoutMs: 10000,
       targets: seededTargets,
       runs: [],
       results: [],
@@ -449,6 +451,7 @@ function readLocalStore(): LocalStore {
     ...parsed,
     nextListId: parsed.nextListId ?? 1,
     perfThresholdMs: parsed.perfThresholdMs ?? 2500,
+    requestTimeoutMs: parsed.requestTimeoutMs ?? 10000,
     savedLists: parsed.savedLists ?? [],
     targets: dedupedTargets,
     results: (parsed.results || []).map((r) => ({
@@ -635,6 +638,7 @@ export async function getDashboardSnapshot(): Promise<{
   savedLists: SavedLinkList[];
   alertEmail: string;
   perfThresholdMs: number;
+  requestTimeoutMs: number;
 }> {
   await ensureSchema();
 
@@ -655,6 +659,7 @@ export async function getDashboardSnapshot(): Promise<{
     const alertEmail =
       store.alertEmail || process.env.ALERT_EMAIL_TO?.trim() || "";
     const perfThresholdMs = store.perfThresholdMs ?? 2500;
+    const requestTimeoutMs = store.requestTimeoutMs ?? 10000;
     return {
       targets,
       runs,
@@ -664,6 +669,7 @@ export async function getDashboardSnapshot(): Promise<{
       savedLists,
       alertEmail,
       perfThresholdMs,
+      requestTimeoutMs,
     };
   }
 
@@ -691,6 +697,9 @@ export async function getDashboardSnapshot(): Promise<{
   const rawThreshold = Number(settingsMap.get("perf_threshold_ms") || "2500");
   const perfThresholdMs =
     Number.isFinite(rawThreshold) && rawThreshold >= 200 ? rawThreshold : 2500;
+  const rawTimeout = Number(settingsMap.get("request_timeout_ms") || "10000");
+  const requestTimeoutMs =
+    Number.isFinite(rawTimeout) && rawTimeout >= 2000 ? rawTimeout : 10000;
 
   const savedLists: SavedLinkList[] = listsRes.rows.map((r) => ({
     id: Number(r.id),
@@ -716,6 +725,7 @@ export async function getDashboardSnapshot(): Promise<{
     savedLists,
     alertEmail,
     perfThresholdMs,
+    requestTimeoutMs,
   };
 }
 
@@ -832,6 +842,35 @@ export async function setPerfThresholdMs(ms: number): Promise<void> {
   }
   await tursoExecute(
     `INSERT INTO settings (key, value) VALUES ('perf_threshold_ms', ?)
+     ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
+    [String(clamped)]
+  );
+}
+
+export async function getRequestTimeoutMs(): Promise<number> {
+  await ensureSchema();
+  if (getDbMode() === "local_json") {
+    const store = readLocalStore();
+    return store.requestTimeoutMs ?? 10000;
+  }
+  const res = await tursoExecute(
+    `SELECT value FROM settings WHERE key = 'request_timeout_ms' LIMIT 1`
+  );
+  const raw = Number(res.rows[0]?.value || "10000");
+  return Number.isFinite(raw) && raw >= 2000 ? raw : 10000;
+}
+
+export async function setRequestTimeoutMs(ms: number): Promise<void> {
+  await ensureSchema();
+  const clamped = Math.max(2000, Math.min(30000, Math.round(ms)));
+  if (getDbMode() === "local_json") {
+    const store = readLocalStore();
+    store.requestTimeoutMs = clamped;
+    writeLocalStore(store);
+    return;
+  }
+  await tursoExecute(
+    `INSERT INTO settings (key, value) VALUES ('request_timeout_ms', ?)
      ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
     [String(clamped)]
   );

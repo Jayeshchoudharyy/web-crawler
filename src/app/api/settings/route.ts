@@ -2,20 +2,24 @@ import { NextResponse } from "next/server";
 import {
   getAlertEmail,
   getPerfThresholdMs,
+  getRequestTimeoutMs,
   setAlertEmail,
   setPerfThresholdMs,
+  setRequestTimeoutMs,
 } from "@/lib/db";
 import { getEmailProviderName } from "@/lib/email";
 
 export async function GET() {
   try {
-    const [alertEmail, perfThresholdMs] = await Promise.all([
+    const [alertEmail, perfThresholdMs, requestTimeoutMs] = await Promise.all([
       getAlertEmail(),
       getPerfThresholdMs(),
+      getRequestTimeoutMs(),
     ]);
     return NextResponse.json({
       alertEmail,
       perfThresholdMs,
+      requestTimeoutMs,
       provider: getEmailProviderName(),
     });
   } catch (err) {
@@ -30,6 +34,7 @@ export async function POST(request: Request) {
     const body = (await request.json()) as {
       alertEmail?: string;
       perfThresholdMs?: number;
+      requestTimeoutMs?: number;
     };
 
     if (body.alertEmail !== undefined) {
@@ -47,22 +52,35 @@ export async function POST(request: Request) {
       const ms = Number(body.perfThresholdMs);
       if (Number.isNaN(ms) || ms < 200 || ms > 30000) {
         return NextResponse.json(
-          { error: "Threshold must be between 200ms and 30000ms." },
+          { error: "Slow threshold must be between 200ms and 30000ms." },
           { status: 400 }
         );
       }
       await setPerfThresholdMs(ms);
     }
 
-    const [alertEmail, perfThresholdMs] = await Promise.all([
+    if (body.requestTimeoutMs !== undefined) {
+      const ms = Number(body.requestTimeoutMs);
+      if (Number.isNaN(ms) || ms < 2000 || ms > 30000) {
+        return NextResponse.json(
+          { error: "Request timeout must be between 2000ms and 30000ms." },
+          { status: 400 }
+        );
+      }
+      await setRequestTimeoutMs(ms);
+    }
+
+    const [alertEmail, perfThresholdMs, requestTimeoutMs] = await Promise.all([
       getAlertEmail(),
       getPerfThresholdMs(),
+      getRequestTimeoutMs(),
     ]);
 
     return NextResponse.json({
       ok: true,
       alertEmail,
       perfThresholdMs,
+      requestTimeoutMs,
       provider: getEmailProviderName(),
     });
   } catch (err) {

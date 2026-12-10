@@ -49,6 +49,7 @@ interface CrawlerDashboardProps {
   initialSavedLists: SavedLinkList[];
   initialAlertEmail: string;
   initialPerfThresholdMs: number;
+  initialRequestTimeoutMs: number;
   initialError?: string | null;
   isVercelWithoutTurso?: boolean;
   emailProvider: "resend" | "smtp" | "none";
@@ -65,6 +66,7 @@ export function CrawlerDashboard({
   initialSavedLists,
   initialAlertEmail,
   initialPerfThresholdMs,
+  initialRequestTimeoutMs,
   initialError = null,
   isVercelWithoutTurso = false,
   emailProvider,
@@ -88,6 +90,9 @@ export function CrawlerDashboard({
     useState<SavedLinkList[]>(initialSavedLists);
   const [alertEmail, setAlertEmail] = useState(initialAlertEmail);
   const [perfThresholdMs, setPerfThresholdMs] = useState(initialPerfThresholdMs);
+  const [requestTimeoutMs, setRequestTimeoutMs] = useState(
+    initialRequestTimeoutMs
+  );
 
   const [crawling, setCrawling] = useState(false);
   const [crawlingTargetId, setCrawlingTargetId] = useState<number | null>(null);
@@ -194,21 +199,32 @@ export function CrawlerDashboard({
     });
   };
 
-  const handleSaveThreshold = async (ms: number) => {
+  const handleSaveThreshold = async (
+    ms: number,
+    nextRequestTimeoutMs?: number
+  ) => {
     const res = await fetch("/api/settings", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ perfThresholdMs: ms }),
+      body: JSON.stringify({
+        perfThresholdMs: ms,
+        ...(nextRequestTimeoutMs !== undefined
+          ? { requestTimeoutMs: nextRequestTimeoutMs }
+          : {}),
+      }),
     });
     const data = await res.json();
     if (!res.ok) {
-      setBanner({ type: "error", text: data.error || "Invalid threshold" });
+      setBanner({ type: "error", text: data.error || "Invalid settings" });
       return;
     }
     setPerfThresholdMs(data.perfThresholdMs);
+    if (typeof data.requestTimeoutMs === "number") {
+      setRequestTimeoutMs(data.requestTimeoutMs);
+    }
     setBanner({
       type: "success",
-      text: `Updated slow page threshold to ${data.perfThresholdMs}ms.`,
+      text: `Updated settings: Slow threshold ${data.perfThresholdMs}ms • Req timeout ${data.requestTimeoutMs}ms.`,
     });
   };
 
@@ -607,7 +623,8 @@ export function CrawlerDashboard({
             emailProvider={emailProvider}
             telegramConfigured={telegramConfigured}
             perfThresholdMs={perfThresholdMs}
-            onSaveThreshold={handleSaveThreshold}
+            requestTimeoutMs={requestTimeoutMs}
+            onSavePerformanceSettings={handleSaveThreshold}
           />
         )}
       </div>
