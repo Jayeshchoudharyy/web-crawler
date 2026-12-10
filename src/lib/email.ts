@@ -53,85 +53,41 @@ export function buildCrawlEmailReport(params: {
     "",
   ];
 
-  const cardsHtml = params.results
+  const orderedResults = [...failed, ...passed];
+
+  const cardsHtml = orderedResults
     .map((r) => {
       const loadStatus = r.page_loaded
         ? `Loaded (${describeHttpStatus(r.status_code)}, ${r.response_time_ms}ms)`
         : `Failed to Load (${describeHttpStatus(r.status_code)})`;
 
-      // Button same-link summary (Payment link buttons only)
-      const partsHtml: string[] = [];
-      const partsText: string[] = [];
+      // Payment link consistency summary
+      let buttonSummaryHtml = `<span style="color:#64748b;">No payment link on page (OK)</span>`;
+      let buttonSummaryText = "No payment link on page (OK)";
 
       if (r.buttons.paymentSameLinkStatus === "all_matched") {
         const cnt = r.buttons.paymentButtonsFound?.length ?? 0;
-        partsHtml.push(
-          `<span style="color:#047857;font-weight:600;">Payment Links (${cnt}) ALL MATCH:</span> <a href="${escapeHtml(r.buttons.paymentMatchedLink || "#")}">${escapeHtml(r.buttons.paymentMatchedLink || "")}</a>`
-        );
-        partsText.push(
-          `Payment Links (${cnt}) MATCH -> ${r.buttons.paymentMatchedLink}`
-        );
+        buttonSummaryHtml = `<span style="color:#047857;font-weight:600;">All ${cnt} button(s) match:</span> <a href="${escapeHtml(r.buttons.paymentMatchedLink || "#")}">${escapeHtml(r.buttons.paymentMatchedLink || "")}</a>`;
+        buttonSummaryText = `All ${cnt} button(s) MATCH -> ${r.buttons.paymentMatchedLink}`;
       } else if (r.buttons.paymentSameLinkStatus === "mismatched") {
         const rows = (r.buttons.paymentMismatchedButtons || [])
           .map(
             (m) =>
-              `<li><strong>${escapeHtml(m.name)}</strong> → <code>${escapeHtml(m.link)}</code></li>`
+              `<li><strong>False Button:</strong> ${escapeHtml(m.name)} → <code>${escapeHtml(m.link)}</code></li>`
           )
           .join("");
-        partsHtml.push(
+        buttonSummaryHtml =
           `<span style="color:#be123c;font-weight:600;">Payment Links DO NOT MATCH</span>` +
-            (r.buttons.paymentMatchedLink
-              ? `<br/><strong>Matched Payment Link:</strong> <code>${escapeHtml(r.buttons.paymentMatchedLink)}</code>`
-              : "") +
-            `<ul style="margin:4px 0 6px 18px;padding:0;color:#be123c;">${rows}</ul>`
-        );
-        partsText.push(
-          `PAYMENT LINKS MISMATCH (Expected: ${r.buttons.paymentMatchedLink || "none"}): ` +
-            (r.buttons.paymentMismatchedButtons || [])
-              .map((m) => `"${m.name}" -> ${m.link}`)
-              .join(", ")
-        );
-      } else {
-        partsHtml.push(
-          `<span style="color:#64748b;">No payment link buttons on page (no error)</span>`
-        );
-        partsText.push("No payment link buttons on page");
+          (r.buttons.paymentMatchedLink
+            ? `<br/><strong>Expected Payment Link:</strong> <code>${escapeHtml(r.buttons.paymentMatchedLink)}</code>`
+            : "") +
+          `<ul style="margin:4px 0 0 18px;padding:0;color:#be123c;">${rows}</ul>`;
+        buttonSummaryText =
+          `MISMATCH (Expected: ${r.buttons.paymentMatchedLink || "none"}): ` +
+          (r.buttons.paymentMismatchedButtons || [])
+            .map((m) => `False Button "${m.name}" -> ${m.link}`)
+            .join(", ");
       }
-
-      const buttonSummaryHtml =
-        partsHtml.length > 0
-          ? partsHtml.join("<br/>")
-          : `<span style="color:#64748b;">Skipped</span>`;
-      const buttonSummaryText =
-        partsText.length > 0 ? partsText.join(" | ") : "Skipped";
-
-      const timerText =
-        r.timer.status === "skipped"
-          ? "Skipped"
-          : `${r.timer.status.toUpperCase()} — ${r.timer.message}`;
-
-      const paymentHtml =
-        r.payment_links.length === 0
-          ? `<span style="color:#64748b;">None detected</span>`
-          : `<ul style="margin:4px 0 0 18px;padding:0;">${r.payment_links
-              .map(
-                (p) =>
-                  `<li style="color:${p.ok ? "#047857" : "#be123c"};"><strong>${escapeHtml(p.label)}</strong> (${p.statusCode ?? "ERR"}): <code>${escapeHtml(p.url)}</code> ${p.ok ? "— OK" : `— ${escapeHtml(p.error || "Failed")}`}</li>`
-              )
-              .join("")}</ul>`;
-
-      const metaSummary = [
-        r.meta?.title ? `Title: "${escapeHtml(r.meta.title)}"` : "No &lt;title&gt;",
-        r.meta?.redirected ? "Redirected" : null,
-        r.meta?.hasNoindex ? "NOINDEX active" : null,
-        r.meta?.requiredTextMatched === true
-          ? "Required keyword found"
-          : r.meta?.requiredTextMatched === false
-            ? "Required keyword missing"
-            : null,
-      ]
-        .filter(Boolean)
-        .join(" • ");
 
       const errorsHtml =
         r.error_messages.length === 0
@@ -144,10 +100,9 @@ export function buildCrawlEmailReport(params: {
         `[${r.overall_status.toUpperCase()}] ${r.target_name}`,
         `  URL: ${r.url}`,
         `  Page Loading: ${loadStatus}`,
-        `  Buttons Same-Link Check: ${buttonSummaryText}`,
-        `  Timer: ${timerText}`,
+        `  Payment Button Check: ${buttonSummaryText}`,
         ...(r.error_messages.length > 0
-          ? [`  Errors: ${r.error_messages.join(" | ")}`]
+          ? [`  Critical Errors: ${r.error_messages.join(" | ")}`]
           : []),
         ""
       );
@@ -172,25 +127,17 @@ export function buildCrawlEmailReport(params: {
               <td style="padding:6px 8px;border-top:1px solid #f1f5f9;">${escapeHtml(loadStatus)}</td>
             </tr>
             <tr>
-              <td style="padding:6px 8px;border-top:1px solid #f1f5f9;font-weight:600;vertical-align:top;">Button Links Check</td>
+              <td style="padding:6px 8px;border-top:1px solid #f1f5f9;font-weight:600;vertical-align:top;">Payment Button Check</td>
               <td style="padding:6px 8px;border-top:1px solid #f1f5f9;">${buttonSummaryHtml}</td>
             </tr>
-            <tr>
-              <td style="padding:6px 8px;border-top:1px solid #f1f5f9;font-weight:600;">Timer Check</td>
-              <td style="padding:6px 8px;border-top:1px solid #f1f5f9;">${escapeHtml(timerText)}</td>
-            </tr>
-            <tr>
-              <td style="padding:6px 8px;border-top:1px solid #f1f5f9;font-weight:600;vertical-align:top;">Payment Links</td>
-              <td style="padding:6px 8px;border-top:1px solid #f1f5f9;">${paymentHtml}</td>
-            </tr>
-            <tr>
-              <td style="padding:6px 8px;border-top:1px solid #f1f5f9;font-weight:600;">Page Meta / SEO</td>
-              <td style="padding:6px 8px;border-top:1px solid #f1f5f9;">${metaSummary}</td>
-            </tr>
-            <tr>
-              <td style="padding:6px 8px;border-top:1px solid #f1f5f9;font-weight:600;vertical-align:top;">Errors</td>
+            ${
+              r.error_messages.length > 0
+                ? `<tr>
+              <td style="padding:6px 8px;border-top:1px solid #f1f5f9;font-weight:600;vertical-align:top;color:#be123c;">Critical Errors</td>
               <td style="padding:6px 8px;border-top:1px solid #f1f5f9;">${errorsHtml}</td>
-            </tr>
+            </tr>`
+                : ""
+            }
           </table>
         </div>
       `;

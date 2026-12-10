@@ -667,6 +667,11 @@ async function auditPaymentLinks(
     const onclickUrl = extractOnclickUrl($el.attr("onclick"));
     const rawUrl = dataUrl || href || parentHref || onclickUrl || "";
 
+    const isSocialNonPayment = NON_PAYMENT_SOCIAL_DOMAINS.some((d) =>
+      rawUrl.toLowerCase().includes(d)
+    );
+    if (isSocialNonPayment) return;
+
     const isPaymentFlag =
       $el.attr("data-payment-link") !== undefined || Boolean(customSelector);
     const matchesKeyword =
@@ -739,14 +744,17 @@ async function auditPaymentLinks(
       );
 
       let error: string | null = null;
+      const isHardHttpFailure =
+        check.statusCode !== null &&
+        (check.statusCode === 404 ||
+          check.statusCode === 410 ||
+          check.statusCode >= 500);
       if (!isHttps) {
         error = "Insecure HTTP payment link (must use HTTPS)";
-      } else if (!check.ok) {
-        error =
-          check.error ||
-          `Payment link failed with HTTP ${check.statusCode ?? "error"}`;
       } else if (expiredMarker) {
         error = `Payment gateway reports "${expiredMarker}"`;
+      } else if (isHardHttpFailure) {
+        error = `Payment link failed with HTTP ${check.statusCode}`;
       }
 
       return {
@@ -1213,12 +1221,7 @@ async function crawlSingleTarget(
             .map((m) => `"${m.name}" -> ${m.link}`)
             .join("; ");
           errorMessages.push(
-            `Payment links do NOT all match (${buttons.paymentMatchedLink} expected; mismatched: ${details})`
-          );
-        }
-        if (buttons.brokenHrefCount > 0) {
-          errorMessages.push(
-            `${buttons.brokenHrefCount} payment button destination link(s) failed`
+            `Payment links do NOT all match (${buttons.paymentMatchedLink} expected; false button(s): ${details})`
           );
         }
 
@@ -1240,12 +1243,8 @@ async function crawlSingleTarget(
         slowRequests: slowRequests.slice(0, 10),
       };
 
-      let overallStatus: "pass" | "warning" | "fail" = "pass";
-      if (errorMessages.length > 0) {
-        overallStatus = "fail";
-      } else if (consoleErrors.length > 0 || failedRequests.length > 0) {
-        overallStatus = "warning";
-      }
+      const overallStatus: "pass" | "warning" | "fail" =
+        errorMessages.length > 0 ? "fail" : "pass";
 
       return {
         run_id: runId,
