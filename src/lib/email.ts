@@ -59,14 +59,45 @@ export function buildCrawlEmailReport(params: {
         ? `Loaded (${describeHttpStatus(r.status_code)}, ${r.response_time_ms}ms)`
         : `Failed to Load (${describeHttpStatus(r.status_code)})`;
 
-      // Button same-link summary
-      let buttonSummaryHtml = `<span style="color:#64748b;">Skipped</span>`;
-      let buttonSummaryText = "Skipped";
+      // Button same-link summary (Payment links + Other links separately)
+      const partsHtml: string[] = [];
+      const partsText: string[] = [];
+
+      if (r.buttons.paymentSameLinkStatus === "all_matched") {
+        const cnt = r.buttons.paymentButtonsFound?.length ?? 0;
+        partsHtml.push(
+          `<span style="color:#047857;font-weight:600;">Payment Links (${cnt}) ALL MATCH:</span> <a href="${escapeHtml(r.buttons.paymentMatchedLink || "#")}">${escapeHtml(r.buttons.paymentMatchedLink || "")}</a>`
+        );
+        partsText.push(
+          `Payment Links (${cnt}) MATCH -> ${r.buttons.paymentMatchedLink}`
+        );
+      } else if (r.buttons.paymentSameLinkStatus === "mismatched") {
+        const rows = (r.buttons.paymentMismatchedButtons || [])
+          .map(
+            (m) =>
+              `<li><strong>${escapeHtml(m.name)}</strong> → <code>${escapeHtml(m.link)}</code></li>`
+          )
+          .join("");
+        partsHtml.push(
+          `<span style="color:#be123c;font-weight:600;">Payment Links DO NOT MATCH</span>` +
+            (r.buttons.paymentMatchedLink
+              ? `<br/><strong>Matched Payment Link:</strong> <code>${escapeHtml(r.buttons.paymentMatchedLink)}</code>`
+              : "") +
+            `<ul style="margin:4px 0 6px 18px;padding:0;color:#be123c;">${rows}</ul>`
+        );
+        partsText.push(
+          `PAYMENT LINKS MISMATCH (Expected: ${r.buttons.paymentMatchedLink || "none"}): ` +
+            (r.buttons.paymentMismatchedButtons || [])
+              .map((m) => `"${m.name}" -> ${m.link}`)
+              .join(", ")
+        );
+      }
 
       if (r.buttons.sameLinkStatus === "all_matched") {
-        buttonSummaryHtml = `<span style="color:#047857;font-weight:600;">All ${r.buttons.visible} button(s) contain the SAME link</span><br/>
-          <strong>Matched Link:</strong> <a href="${escapeHtml(r.buttons.matchedLink || "#")}">${escapeHtml(r.buttons.matchedLink || "")}</a>`;
-        buttonSummaryText = `All ${r.buttons.visible} button(s) match -> Matched Link: ${r.buttons.matchedLink}`;
+        partsHtml.push(
+          `<span style="color:#047857;font-weight:600;">Other Button Links ALL MATCH:</span> <a href="${escapeHtml(r.buttons.matchedLink || "#")}">${escapeHtml(r.buttons.matchedLink || "")}</a>`
+        );
+        partsText.push(`Other Button Links MATCH -> ${r.buttons.matchedLink}`);
       } else if (r.buttons.sameLinkStatus === "mismatched") {
         const mismatchRows = r.buttons.mismatchedButtons
           .map(
@@ -74,18 +105,35 @@ export function buildCrawlEmailReport(params: {
               `<li><strong>${escapeHtml(m.name)}</strong> → <code>${escapeHtml(m.link)}</code></li>`
           )
           .join("");
-        buttonSummaryHtml = `<span style="color:#be123c;font-weight:600;">Buttons do NOT contain the same link</span>
-          ${r.buttons.matchedLink ? `<br/><strong>Reference / Matched Link:</strong> <code>${escapeHtml(r.buttons.matchedLink)}</code>` : ""}
-          <ul style="margin:6px 0 0 18px;padding:0;color:#be123c;">${mismatchRows}</ul>`;
-        buttonSummaryText =
-          `MISMATCHED BUTTONS (Reference: ${r.buttons.matchedLink || "none"}):\n` +
-          r.buttons.mismatchedButtons
-            .map((m) => `      * Button "${m.name}" -> ${m.link}`)
-            .join("\n");
-      } else if (r.buttons.sameLinkStatus === "no_links") {
-        buttonSummaryHtml = `<span style="color:#64748b;">No links found on buttons (${r.buttons.visible} visible buttons)</span>`;
-        buttonSummaryText = `No links found on buttons (${r.buttons.visible} visible buttons)`;
+        partsHtml.push(
+          `<span style="color:#be123c;font-weight:600;">Other Button Links DO NOT MATCH</span>` +
+            (r.buttons.matchedLink
+              ? `<br/><strong>Matched Link:</strong> <code>${escapeHtml(r.buttons.matchedLink)}</code>`
+              : "") +
+            `<ul style="margin:4px 0 0 18px;padding:0;color:#be123c;">${mismatchRows}</ul>`
+        );
+        partsText.push(
+          `OTHER BUTTON LINKS MISMATCH (Expected: ${r.buttons.matchedLink || "none"}): ` +
+            r.buttons.mismatchedButtons
+              .map((m) => `"${m.name}" -> ${m.link}`)
+              .join(", ")
+        );
+      } else if (
+        r.buttons.sameLinkStatus === "no_links" &&
+        partsHtml.length === 0
+      ) {
+        partsHtml.push(
+          `<span style="color:#64748b;">No external links on buttons</span>`
+        );
+        partsText.push("No external links on buttons");
       }
+
+      const buttonSummaryHtml =
+        partsHtml.length > 0
+          ? partsHtml.join("<br/>")
+          : `<span style="color:#64748b;">Skipped</span>`;
+      const buttonSummaryText =
+        partsText.length > 0 ? partsText.join(" | ") : "Skipped";
 
       const timerText =
         r.timer.status === "skipped"

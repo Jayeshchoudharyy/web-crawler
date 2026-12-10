@@ -410,9 +410,9 @@ export function CrawlerDashboard({
       )}
 
       {/* Main Content Workspace */}
-      <div className="min-w-0 flex-1 px-4 py-5 sm:px-6 lg:px-8">
+      <div className="min-w-0 flex-1 overflow-x-hidden px-3 py-4 pb-20 sm:px-6 sm:py-5 lg:px-8 lg:pb-8">
         {/* Compact Workspace Bar (Mobile menu + Section breadcrumb + Alerts bell) */}
-        <div className="mb-5 flex items-center justify-between gap-3">
+        <div className="mb-4 flex items-center justify-between gap-3">
           <div className="flex items-center gap-2.5">
             <button
               type="button"
@@ -447,7 +447,7 @@ export function CrawlerDashboard({
             </button>
 
             {notificationsOpen && (
-              <div className="absolute right-0 z-30 mt-2 w-80 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4 shadow-lg">
+              <div className="absolute right-0 z-30 mt-2 w-72 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4 shadow-lg sm:w-80">
                 <div className="flex items-center justify-between border-b border-[var(--border-subtle)] pb-2">
                   <p className="text-xs font-bold text-[var(--text-primary)]">
                     Latest Alerts ({alertItems.length})
@@ -485,6 +485,22 @@ export function CrawlerDashboard({
             )}
           </div>
         </div>
+
+        {/* Live Crawl Progress Bar */}
+        {(crawling || crawlingTargetId !== null) && (
+          <div className="mb-4 rounded-xl border border-[#7047F5]/40 bg-[#7047F5]/10 px-4 py-3 text-xs">
+            <div className="flex items-center justify-between font-semibold text-[var(--text-primary)]">
+              <span>
+                Running self-crawler checks (load status, speed, payment &amp;
+                button links)...
+              </span>
+              <span className="animate-pulse text-[#8B5CF6]">Live</span>
+            </div>
+            <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-[var(--bg-surface)]">
+              <div className="h-full w-2/3 animate-pulse rounded-full bg-[#7047F5]" />
+            </div>
+          </div>
+        )}
 
         {/* Status Banner */}
         {banner && (
@@ -539,7 +555,10 @@ export function CrawlerDashboard({
             runs={runs}
             activeRun={activeRun}
             results={results}
+            perfThresholdMs={perfThresholdMs}
+            crawlingTargetId={crawlingTargetId}
             onSelectRun={(id) => refreshData(id)}
+            onRetestTarget={(id) => handleRunCrawl(id)}
           />
         )}
 
@@ -592,6 +611,38 @@ export function CrawlerDashboard({
           />
         )}
       </div>
+
+      {/* Mobile Bottom Navigation Bar */}
+      <nav
+        aria-label="Mobile quick navigation"
+        className="fixed bottom-0 left-0 right-0 z-40 grid grid-cols-5 border-t border-[var(--border-subtle)] bg-[var(--bg-surface)]/95 py-1.5 backdrop-blur-md lg:hidden"
+      >
+        {(
+          [
+            { id: "overview", label: "Overview", icon: LayoutDashboard },
+            { id: "websites", label: "URLs", icon: Globe },
+            { id: "results", label: "Results", icon: ClipboardCheck },
+            { id: "links", label: "Links", icon: Link2 },
+            { id: "reports", label: "Email", icon: Mail },
+          ] as const
+        ).map((m) => {
+          const Icon = m.icon;
+          const active = activeSection === m.id;
+          return (
+            <button
+              key={m.id}
+              type="button"
+              onClick={() => selectSection(m.id)}
+              className={`flex flex-col items-center justify-center gap-0.5 py-1 text-[10px] font-medium cursor-pointer ${
+                active ? "text-[#7047F5]" : "text-[var(--text-secondary)]"
+              }`}
+            >
+              <Icon className="h-4 w-4" />
+              <span>{m.label}</span>
+            </button>
+          );
+        })}
+      </nav>
     </div>
   );
 }

@@ -3,6 +3,7 @@ import {
   createCrawlRun,
   finishCrawlRun,
   getDbMode,
+  getPerfThresholdMs,
   getTargetById,
   getTargetsByIds,
   listTargets,
@@ -166,6 +167,15 @@ function extractOnclickUrl(onclickAttr?: string): string | null {
   return match ? match[0] : null;
 }
 
+function isPaymentLinkButton(url: string, label: string): boolean {
+  const lowerUrl = url.toLowerCase();
+  return (
+    PAYMENT_DOMAINS.some((d) => lowerUrl.includes(d)) ||
+    PAYMENT_KEYWORDS.test(label) ||
+    PAYMENT_KEYWORDS.test(url)
+  );
+}
+
 async function auditButtons(
   $: cheerio.CheerioAPI,
   baseUrl: string,
@@ -174,10 +184,25 @@ async function auditButtons(
 ): Promise<ButtonAudit> {
   const selector =
     target.button_selector ||
-    'button, input[type="submit"], input[type="button"], [role="button"], a[class*="btn"], a[class*="button"], a[class*="elementor-button"], [data-payment-link]';
+    'button, input[type="submit"], input[type="button"], [role="button"], a[class*="btn"], a[class*="button"], a[class*="cta"], a[class*="elementor-button"], [data-payment-link], a[href*="rzp.io"], a[href*="razorpay"], a[href*="stripe"], a[href*="paypal"], a[href*="checkout"], a[href*="pay"]';
 
+  const seenDomEls = new Set<CheerioNode>();
   const rawButtons = $(selector)
     .toArray()
+    .filter((el) => {
+      if (seenDomEls.has(el)) return false;
+      seenDomEls.add(el);
+      const cls = ($(el).attr("class") || "").toLowerCase();
+      if (
+        cls.includes("swiper-button") ||
+        cls.includes("carousel") ||
+        cls.includes("slick-arrow") ||
+        cls.includes("close-btn")
+      ) {
+        return false;
+      }
+      return true;
+    })
     .map((el) => {
       const $el = $(el);
       const visible = !isElementHidden($, el);
@@ -217,65 +242,49 @@ async function auditButtons(
   let brokenHrefCount = 0;
 
   const linksToVerify: Array<{ text: string; tag: string; href: string }> = [];
-  const buttonsFound: Array<{ name: string; link: string }> = [];
+  const linkedButtons: Array<{ name: string; link: string }> = [];
 
   for (const btn of rawButtons) {
     if (btn.visible) visibleCount++;
-    if (btn.disabled) {
-      disabledCount++;
-      issues.push({
-        text: btn.text || "(unnamed)",
-        tag: btn.tag,
-        href: btn.href,
-        reason: "Button is disabled",
-      });
-    }
-    if (btn.visible && !btn.text) {
-      emptyLabelCount++;
-      issues.push({
-        text: "(empty)",
-        tag: btn.tag,
-        href: btn.href,
-        reason: "Visible button has no text or aria-label",
-      });
+    if (btn.disabled) disabledCount++;
+    if (btn.visible && !btn.text) emptyLabelCount++;
+
+    if (
+      !btn.href ||
+      btn.href.startsWith("javascript:") ||
+      btn.href === "#" ||
+      btn.href.startsWith("#") ||
+      btn.href.startsWith("mailto:") ||
+      btn.href.startsWith("tel:")
+    ) {
+      // Ignore buttons without an external/page destination link
+      continue;
     }
 
-    let resolvedLink = "(no link)";
-    if (
-      btn.href &&
-      !btn.href.startsWith("javascript:") &&
-      btn.href !== "#"
-    ) {
-      try {
-        const normalized = normalizeLinkForComparison(btn.href, baseUrl);
-        resolvedLink = normalized;
-        if (
-          btn.visible &&
-          (normalized.startsWith("http://") ||
-            normalized.startsWith("https://"))
-        ) {
-          linksToVerify.push({
-            text: btn.text || "(link button)",
-            tag: btn.tag,
-            href: normalized,
-          });
-        }
-      } catch {
-        resolvedLink = btn.href;
-        brokenHrefCount++;
-        issues.push({
-          text: btn.text || "(link button)",
+    try {
+      const normalized = normalizeLinkForComparison(btn.href, baseUrl);
+      if (
+        btn.visible &&
+        (normalized.startsWith("http://") || normalized.startsWith("https://"))
+      ) {
+        const displayName = btn.text || `(link ${btn.tag})`;
+        linksToVerify.push({
+          text: displayName,
           tag: btn.tag,
-          href: btn.href,
-          reason: "Malformed button href URL",
+          href: normalized,
+        });
+        linkedButtons.push({
+          name: displayName,
+          link: normalized,
         });
       }
-    }
-
-    if (btn.visible) {
-      buttonsFound.push({
-        name: btn.text || `(unnamed ${btn.tag})`,
-        link: resolvedLink,
+    } catch {
+      brokenHrefCount++;
+      issues.push({
+        text: btn.text || "(link button)",
+        tag: btn.tag,
+        href: btn.href,
+        reason: "Malformed button href URL",
       });
     }
   }
@@ -309,49 +318,84 @@ async function auditButtons(
     }
   }
 
+  // Split linked buttons into Payment Links vs Other Button Links
+  const paymentButtonsFound = linkedButtons.filter((b) =>
+    isPaymentLinkButton(b.link, b.name)
+  );
+  const otherButtonsFound = linkedButtons.filter(
+    (b) => !isPaymentLinkButton(b.link, b.name)
+  );
+
+  const findReferenceLink = (
+    group: Array<{ name: string; link: string }>,
+    override?: string | null
+  ): string | null => {
+    if (override?.trim()) {
+      try {
+        return normalizeLinkForComparison(override.trim(), baseUrl);
+      } catch {
+        return override.trim();
+      }
+    }
+    const counts = new Map<string, number>();
+    for (const item of group) {
+      counts.set(item.link, (counts.get(item.link) ?? 0) + 1);
+    }
+    let best: string | null = null;
+    let bestCount = 0;
+    for (const [link, count] of counts.entries()) {
+      if (count > bestCount) {
+        bestCount = count;
+        best = link;
+      }
+    }
+    return best;
+  };
+
+  // 1. Check all Payment Button Links share the exact same payment URL
+  let paymentSameLinkStatus: "all_matched" | "mismatched" | "none" = "none";
+  let paymentMatchedLink: string | null = null;
+  const paymentMismatchedButtons: MismatchedButton[] = [];
+
+  if (target.check_same_button_link === 1 && paymentButtonsFound.length > 0) {
+    const expectedOverride =
+      target.expected_button_link &&
+      isPaymentLinkButton(target.expected_button_link, "")
+        ? target.expected_button_link
+        : null;
+    paymentMatchedLink = findReferenceLink(
+      paymentButtonsFound,
+      expectedOverride
+    );
+    for (const btn of paymentButtonsFound) {
+      if (btn.link !== paymentMatchedLink) {
+        paymentMismatchedButtons.push({ name: btn.name, link: btn.link });
+      }
+    }
+    paymentSameLinkStatus =
+      paymentMismatchedButtons.length === 0 ? "all_matched" : "mismatched";
+  }
+
+  // 2. Check all Other Button Links (that actually have links) share the same URL
   let sameLinkStatus: ButtonAudit["sameLinkStatus"] = "skipped";
   let matchedLink: string | null = null;
   const mismatchedButtons: MismatchedButton[] = [];
 
   if (target.check_same_button_link === 1) {
-    const validLinks = buttonsFound
-      .map((b) => b.link)
-      .filter((l) => l !== "(no link)");
-
-    if (validLinks.length === 0 && !target.expected_button_link) {
+    if (otherButtonsFound.length === 0) {
       sameLinkStatus = "no_links";
     } else {
-      let referenceLink: string | null = null;
-      if (target.expected_button_link?.trim()) {
-        try {
-          referenceLink = normalizeLinkForComparison(
-            target.expected_button_link.trim(),
-            baseUrl
-          );
-        } catch {
-          referenceLink = target.expected_button_link.trim();
-        }
-      } else {
-        const counts = new Map<string, number>();
-        for (const l of validLinks) {
-          counts.set(l, (counts.get(l) ?? 0) + 1);
-        }
-        let maxCount = 0;
-        for (const [link, count] of counts.entries()) {
-          if (count > maxCount) {
-            maxCount = count;
-            referenceLink = link;
-          }
-        }
-      }
-
-      matchedLink = referenceLink;
-      for (const btn of buttonsFound) {
-        if (btn.link !== referenceLink) {
+      const expectedOverride =
+        target.expected_button_link &&
+        !isPaymentLinkButton(target.expected_button_link, "")
+          ? target.expected_button_link
+          : null;
+      matchedLink = findReferenceLink(otherButtonsFound, expectedOverride);
+      for (const btn of otherButtonsFound) {
+        if (btn.link !== matchedLink) {
           mismatchedButtons.push({ name: btn.name, link: btn.link });
         }
       }
-
       sameLinkStatus =
         mismatchedButtons.length === 0 ? "all_matched" : "mismatched";
     }
@@ -366,7 +410,11 @@ async function auditButtons(
     sameLinkStatus,
     matchedLink,
     mismatchedButtons,
-    buttonsFound,
+    paymentSameLinkStatus,
+    paymentMatchedLink,
+    paymentMismatchedButtons,
+    paymentButtonsFound,
+    buttonsFound: linkedButtons,
     issues,
   };
 }
@@ -635,7 +683,8 @@ async function auditPaymentLinks(
 async function crawlSingleTarget(
   target: CrawlTarget,
   runId: number,
-  urlCache: Map<string, Promise<ReachabilityResult>>
+  urlCache: Map<string, Promise<ReachabilityResult>>,
+  perfThresholdMs: number
 ): Promise<Omit<CrawlResultRecord, "id" | "checked_at">> {
   const expectedSet = parseExpectedStatuses(target.expected_statuses);
   const maxAttempts = 2;
@@ -643,7 +692,7 @@ async function crawlSingleTarget(
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
     const startMs = Date.now();
     const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 12000);
+    const timeout = setTimeout(() => controller.abort(), 20000);
 
     try {
       const response = await fetch(target.url, {
@@ -675,6 +724,12 @@ async function crawlSingleTarget(
       if (!expectedOk) {
         errorMessages.push(
           `Expected HTTP [${target.expected_statuses}] but got ${describeHttpStatus(statusCode)}`
+        );
+      }
+
+      if (expectedOk && ttfbMs > perfThresholdMs) {
+        errorMessages.push(
+          `High page loading time: ${ttfbMs}ms (limit: ${perfThresholdMs}ms)`
         );
       }
 
@@ -796,11 +851,6 @@ async function crawlSingleTarget(
               `Required keyword "${target.required_text}" was not found on the page`
             );
           }
-        }
-        if (emptyImageSrcCount > 0 && expectedOk) {
-          errorMessages.push(
-            `${emptyImageSrcCount} image tag(s) have empty src attributes`
-          );
         }
 
         // Gather sample internal/external anchors & static asset links
@@ -1068,32 +1118,26 @@ async function crawlSingleTarget(
           seoIssues,
         };
 
+        if (buttons.paymentSameLinkStatus === "mismatched") {
+          const details = (buttons.paymentMismatchedButtons || [])
+            .map((m) => `"${m.name}" -> ${m.link}`)
+            .join("; ");
+          errorMessages.push(
+            `Payment links do NOT all match (${buttons.paymentMatchedLink} expected; mismatched: ${details})`
+          );
+        }
         if (buttons.sameLinkStatus === "mismatched") {
           const details = buttons.mismatchedButtons
             .map((m) => `"${m.name}" -> ${m.link}`)
             .join("; ");
           errorMessages.push(
-            `Buttons do NOT all contain the same link (${details})`
+            `Button links do NOT all match (${buttons.matchedLink} expected; mismatched: ${details})`
           );
         }
         if (buttons.brokenHrefCount > 0) {
           errorMessages.push(
             `${buttons.brokenHrefCount} button destination link(s) failed`
           );
-        }
-        if (buttons.disabled > 0) {
-          errorMessages.push(`${buttons.disabled} disabled button(s) detected`);
-        }
-        if (buttons.emptyLabel > 0) {
-          errorMessages.push(
-            `${buttons.emptyLabel} visible button(s) have empty labels`
-          );
-        }
-
-        if (timer.status === "frozen" || timer.status === "expired") {
-          errorMessages.push(timer.message);
-        } else if (timer.status === "not_found" && target.timer_selector) {
-          errorMessages.push(timer.message);
         }
 
         const brokenPayments = paymentLinks.filter((p) => !p.ok);
@@ -1244,6 +1288,7 @@ export async function runFullCrawl(
   console.log(
     `[WebQA Self-Crawler] DB mode: ${dbMode} | Targets: ${targets.length} | Trigger: ${triggerSource}`
   );
+  const perfThresholdMs = await getPerfThresholdMs();
   const runId = await createCrawlRun(triggerSource, targets.length);
 
   const orderedResults: Array<Omit<CrawlResultRecord, "id" | "checked_at">> =
@@ -1263,7 +1308,8 @@ export async function runFullCrawl(
         orderedResults[idx] = await crawlSingleTarget(
           targets[idx],
           runId,
-          urlCache
+          urlCache,
+          perfThresholdMs
         );
       }
     };

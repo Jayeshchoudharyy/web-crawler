@@ -280,6 +280,14 @@ function normalizeButtonAudit(raw?: Partial<ButtonAudit>): ButtonAudit {
     mismatchedButtons: Array.isArray(raw?.mismatchedButtons)
       ? raw.mismatchedButtons
       : [],
+    paymentSameLinkStatus: raw?.paymentSameLinkStatus ?? "none",
+    paymentMatchedLink: raw?.paymentMatchedLink ?? null,
+    paymentMismatchedButtons: Array.isArray(raw?.paymentMismatchedButtons)
+      ? raw.paymentMismatchedButtons
+      : [],
+    paymentButtonsFound: Array.isArray(raw?.paymentButtonsFound)
+      ? raw.paymentButtonsFound
+      : [],
     buttonsFound: Array.isArray(raw?.buttonsFound) ? raw.buttonsFound : [],
     issues: Array.isArray(raw?.issues) ? raw.issues : [],
   };

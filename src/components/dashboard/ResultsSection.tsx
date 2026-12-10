@@ -3,10 +3,14 @@
 import { useMemo, useState } from "react";
 import {
   CheckCircle2,
+  CreditCard,
   Download,
   ExternalLink,
+  Link2,
+  Play,
   Search,
   ShieldAlert,
+  Timer,
   XCircle,
 } from "lucide-react";
 import type { CrawlResultRecord, CrawlRunRecord } from "@/types/crawler";
@@ -16,14 +20,20 @@ interface ResultsSectionProps {
   runs: CrawlRunRecord[];
   activeRun: CrawlRunRecord | null;
   results: CrawlResultRecord[];
+  perfThresholdMs: number;
+  crawlingTargetId: number | null;
   onSelectRun: (runId: number) => void;
+  onRetestTarget: (targetId: number) => Promise<void>;
 }
 
 export function ResultsSection({
   runs,
   activeRun,
   results,
+  perfThresholdMs,
+  crawlingTargetId,
   onSelectRun,
+  onRetestTarget,
 }: ResultsSectionProps) {
   const [filter, setFilter] = useState<"all" | "fail" | "pass" | "warning">(
     "all"
@@ -67,12 +77,10 @@ export function ResultsSection({
         "Page Loaded",
         "HTTP Status",
         "Response ms",
-        "Final URL",
-        "Same Button Link Status",
-        "Matched Link",
-        "Timer Status",
-        "Payment Links",
-        "SEO Score",
+        "Payment Links Match",
+        "Matched Payment URL",
+        "Other Buttons Match",
+        "Matched Other URL",
         "Errors",
       ];
       const rows = results.map((r) => [
@@ -82,12 +90,10 @@ export function ResultsSection({
         r.page_loaded ? "Yes" : "No",
         r.status_code ?? "ERR",
         r.response_time_ms,
-        r.final_url ?? "",
+        r.buttons.paymentSameLinkStatus ?? "none",
+        r.buttons.paymentMatchedLink ?? "",
         r.buttons.sameLinkStatus,
         r.buttons.matchedLink ?? "",
-        r.timer.status,
-        r.payment_links.length,
-        r.meta.seoScore ?? 0,
         r.error_messages.join(" | "),
       ]);
       content = [headers, ...rows]
@@ -105,7 +111,7 @@ export function ResultsSection({
   };
 
   return (
-    <div className="space-y-4 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-6 shadow-2xs">
+    <div className="space-y-4 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4 shadow-2xs sm:p-6">
       <div className="flex flex-col gap-4 border-b border-[var(--border-subtle)] pb-4 lg:flex-row lg:items-center lg:justify-between">
         <div>
           <h2 className="text-base font-bold text-[var(--text-primary)]">
@@ -123,7 +129,7 @@ export function ResultsSection({
             <select
               value={activeRun?.id || ""}
               onChange={(e) => onSelectRun(Number(e.target.value))}
-              className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface-secondary)] px-3 py-1.5 text-xs font-medium text-[var(--text-primary)]"
+              className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface-secondary)] px-3 py-1.5 text-xs font-medium text-[var(--text-primary)] sm:w-auto"
             >
               {runs.map((r) => (
                 <option key={r.id} value={r.id}>
@@ -159,10 +165,10 @@ export function ResultsSection({
               key={status}
               type="button"
               onClick={() => setFilter(status)}
-              className={`rounded-lg px-3 py-1.5 text-xs font-semibold capitalize cursor-pointer ${
+              className={`rounded-lg px-3 py-1.5 text-xs font-semibold capitalize transition cursor-pointer ${
                 filter === status
-                  ? "bg-[#7047F5] text-white"
-                  : "border border-[var(--border-subtle)] bg-[var(--bg-surface-secondary)] text-[var(--text-secondary)]"
+                  ? "bg-[#7047F5] text-white shadow-2xs"
+                  : "border border-[var(--border-subtle)] bg-[var(--bg-surface-secondary)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
               }`}
             >
               {status} (
@@ -180,7 +186,7 @@ export function ResultsSection({
             type="search"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            placeholder="Filter by page, URL, HTTP..."
+            placeholder="Search page, URL, HTTP..."
             className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface-secondary)] py-1.5 pl-8 pr-3 text-xs text-[var(--text-primary)] sm:w-64"
           />
         </div>
@@ -195,19 +201,25 @@ export function ResultsSection({
           {filtered.map((r, idx) => {
             const cardKey = `${r.target_id}-${idx}`;
             const isExpanded = Boolean(expandedButtonsMap[cardKey]);
+            const speedPct = Math.min(
+              100,
+              Math.round((r.response_time_ms / perfThresholdMs) * 100)
+            );
+            const isSlow = r.response_time_ms > perfThresholdMs;
+
             return (
               <div
                 key={cardKey}
-                className={`rounded-2xl border p-4 ${
+                className={`rounded-2xl border p-4 transition ${
                   r.overall_status === "fail"
                     ? "border-[#EF4444]/40 bg-[#EF4444]/5"
                     : r.overall_status === "warning"
                       ? "border-[#F59E0B]/40 bg-[#F59E0B]/5"
-                      : "border-[var(--border-subtle)] bg-[var(--bg-surface-secondary)]/50"
+                      : "border-[var(--border-subtle)] bg-[var(--bg-surface-secondary)]/50 hover:border-[#7047F5]/40"
                 }`}
               >
-                <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-                  <div className="min-w-0">
+                <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+                  <div className="min-w-0 flex-1">
                     <div className="flex flex-wrap items-center gap-2">
                       {r.overall_status === "fail" ? (
                         <XCircle className="h-4 w-4 shrink-0 text-[#EF4444]" />
@@ -219,10 +231,22 @@ export function ResultsSection({
                       <h3 className="truncate text-sm font-semibold text-[var(--text-primary)]">
                         {r.target_name}
                       </h3>
-                      <span className="rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 py-0.5 font-mono text-[11px] font-semibold">
+                      <span
+                        className={`rounded-md px-2 py-0.5 font-mono text-[11px] font-semibold ${
+                          r.expected_ok
+                            ? "bg-[#10B981]/15 text-[#10B981]"
+                            : "bg-[#EF4444]/15 text-[#EF4444]"
+                        }`}
+                      >
                         HTTP {r.status_code ?? "ERR"}
                       </span>
-                      <span className="text-[11px] text-[var(--text-secondary)]">
+                      <span
+                        className={`rounded-md px-2 py-0.5 font-mono text-[11px] font-medium ${
+                          isSlow
+                            ? "bg-[#F59E0B]/15 text-[#F59E0B]"
+                            : "border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-secondary)]"
+                        }`}
+                      >
                         {r.response_time_ms}ms
                       </span>
                     </div>
@@ -230,39 +254,96 @@ export function ResultsSection({
                       href={r.url}
                       target="_blank"
                       rel="noreferrer"
-                      className="mt-1 inline-flex items-center gap-1 truncate text-xs text-[#7047F5] hover:underline"
+                      className="mt-1 inline-flex max-w-full items-center gap-1 truncate text-xs text-[#7047F5] hover:underline"
                     >
-                      {r.url}
-                      <ExternalLink className="h-3 w-3" />
+                      <span className="truncate">{r.url}</span>
+                      <ExternalLink className="h-3 w-3 shrink-0" />
                     </a>
-                    {r.meta.redirected && r.final_url && (
-                      <p className="text-[11px] text-[var(--text-secondary)]">
-                        Redirected → {r.final_url}
-                      </p>
-                    )}
+                  </div>
+
+                  <button
+                    type="button"
+                    disabled={crawlingTargetId === r.target_id}
+                    onClick={() => onRetestTarget(r.target_id)}
+                    className="inline-flex shrink-0 items-center gap-1.5 self-start rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 py-1.5 text-xs font-semibold text-[var(--text-primary)] transition hover:border-[#7047F5]/60 cursor-pointer"
+                  >
+                    <Play className="h-3 w-3 text-[#7047F5]" />
+                    {crawlingTargetId === r.target_id ? "Testing..." : "Re-test"}
+                  </button>
+                </div>
+
+                {/* Speed bar vs threshold */}
+                <div className="mt-3">
+                  <div className="h-1.5 w-full overflow-hidden rounded-full bg-[var(--bg-surface)]">
+                    <div
+                      className="h-full rounded-full transition-all duration-300"
+                      style={{
+                        width: `${Math.max(4, speedPct)}%`,
+                        backgroundColor: isSlow ? "#F59E0B" : "#10B981",
+                      }}
+                    />
                   </div>
                 </div>
 
                 {r.error_messages.length > 0 && (
                   <ul className="mt-3 list-disc space-y-1 rounded-xl border border-[#EF4444]/30 bg-[var(--bg-surface)] p-3 pl-7 text-xs text-[#EF4444]">
                     {r.error_messages.map((err, eIdx) => (
-                      <li key={eIdx}>{err}</li>
+                      <li key={eIdx} className="break-words">
+                        {err}
+                      </li>
                     ))}
                   </ul>
                 )}
 
                 <div className="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-                  {/* Button Summary */}
+                  {/* Payment Button Link Match */}
                   <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-3 text-xs">
-                    <p className="font-semibold text-[var(--text-primary)]">
-                      Buttons ({r.buttons.visible})
+                    <div className="flex items-center gap-1.5 font-semibold text-[var(--text-primary)]">
+                      <CreditCard className="h-3.5 w-3.5 text-[#7047F5]" />
+                      <span>Payment Button Links</span>
+                    </div>
+                    <p
+                      className={`mt-1 text-[11px] font-medium ${
+                        r.buttons.paymentSameLinkStatus === "mismatched"
+                          ? "text-[#EF4444]"
+                          : r.buttons.paymentSameLinkStatus === "all_matched"
+                            ? "text-[#10B981]"
+                            : "text-[var(--text-secondary)]"
+                      }`}
+                    >
+                      {r.buttons.paymentSameLinkStatus === "all_matched"
+                        ? `All ${r.buttons.paymentButtonsFound?.length ?? 0} match same URL`
+                        : r.buttons.paymentSameLinkStatus === "mismatched"
+                          ? `${r.buttons.paymentMismatchedButtons?.length ?? 0} mismatched`
+                          : "No payment button links"}
                     </p>
-                    <p className="mt-1 text-[11px] text-[var(--text-secondary)]">
+                    {r.buttons.paymentMatchedLink && (
+                      <p className="mt-1 truncate font-mono text-[10px] text-[var(--text-secondary)]">
+                        {r.buttons.paymentMatchedLink}
+                      </p>
+                    )}
+                  </div>
+
+                  {/* Other Button Links Match */}
+                  <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-3 text-xs">
+                    <div className="flex items-center gap-1.5 font-semibold text-[var(--text-primary)]">
+                      <Link2 className="h-3.5 w-3.5 text-[#8B5CF6]" />
+                      <span>Other Button Links</span>
+                    </div>
+                    <p
+                      className={`mt-1 text-[11px] font-medium ${
+                        r.buttons.sameLinkStatus === "mismatched"
+                          ? "text-[#EF4444]"
+                          : r.buttons.sameLinkStatus === "all_matched"
+                            ? "text-[#10B981]"
+                            : "text-[var(--text-secondary)]"
+                      }`}
+                    >
                       {r.buttons.sameLinkStatus === "all_matched"
-                        ? "All buttons share same link"
+                        ? "All linked buttons match"
                         : r.buttons.sameLinkStatus === "mismatched"
                           ? `${r.buttons.mismatchedButtons.length} mismatched`
-                          : "No button links"}
+                          : "No external links on buttons"}
                     </p>
                     {r.buttons.buttonsFound.length > 0 && (
                       <button
@@ -273,55 +354,62 @@ export function ResultsSection({
                             [cardKey]: !prev[cardKey],
                           }))
                         }
-                        className="mt-1.5 text-[11px] font-semibold text-[#7047F5] cursor-pointer"
+                        className="mt-1 text-[11px] font-semibold text-[#7047F5] cursor-pointer"
                       >
-                        {isExpanded ? "Hide buttons" : "Inspect buttons"}
+                        {isExpanded
+                          ? "Hide links"
+                          : `Inspect ${r.buttons.buttonsFound.length} link(s)`}
                       </button>
                     )}
-                    {isExpanded && (
-                      <ul className="mt-2 max-h-28 space-y-1 overflow-y-auto border-t border-[var(--border-subtle)] pt-1.5 text-[10px]">
-                        {r.buttons.buttonsFound.map((b, bIdx) => (
-                          <li key={bIdx} className="truncate">
-                            <strong>{b.name}:</strong> {b.link}
-                          </li>
-                        ))}
-                      </ul>
-                    )}
                   </div>
 
-                  {/* Timer */}
+                  {/* Gateway Health */}
                   <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-3 text-xs">
-                    <p className="font-semibold text-[var(--text-primary)]">
-                      Timer
-                    </p>
-                    <p className="mt-1 text-[11px] text-[var(--text-secondary)]">
-                      {r.timer.message}
-                    </p>
-                  </div>
-
-                  {/* Payment Links */}
-                  <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-3 text-xs">
-                    <p className="font-semibold text-[var(--text-primary)]">
-                      Payments ({r.payment_links.length})
-                    </p>
+                    <div className="flex items-center gap-1.5 font-semibold text-[var(--text-primary)]">
+                      <CheckCircle2 className="h-3.5 w-3.5 text-[#10B981]" />
+                      <span>Gateway Reachability</span>
+                    </div>
                     <p className="mt-1 text-[11px] text-[var(--text-secondary)]">
                       {r.payment_links.length === 0
                         ? "None detected"
-                        : `${r.payment_links.filter((p) => p.ok).length}/${r.payment_links.length} healthy`}
+                        : `${r.payment_links.filter((p) => p.ok).length}/${r.payment_links.length} reachable`}
                     </p>
                   </div>
 
-                  {/* Performance + SEO */}
+                  {/* Timer & SEO Info */}
                   <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-3 text-xs">
-                    <p className="font-semibold text-[var(--text-primary)]">
-                      SEO &amp; Speed
-                    </p>
-                    <p className="mt-1 text-[11px] text-[var(--text-secondary)]">
-                      SEO Check Score: {r.meta.seoScore ?? 0}/100 • Console Err:{" "}
-                      {r.console_errors.length}
+                    <div className="flex items-center gap-1.5 font-semibold text-[var(--text-primary)]">
+                      <Timer className="h-3.5 w-3.5 text-[var(--text-secondary)]" />
+                      <span>Diagnostics</span>
+                    </div>
+                    <p className="mt-1 truncate text-[11px] text-[var(--text-secondary)]">
+                      Timer: {r.timer.status} • SEO: {r.meta.seoScore ?? 0}/100
                     </p>
                   </div>
                 </div>
+
+                {isExpanded && r.buttons.buttonsFound.length > 0 && (
+                  <div className="mt-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-3 text-xs">
+                    <p className="mb-1.5 font-semibold text-[var(--text-primary)]">
+                      Linked Buttons Detected on Page ({r.buttons.buttonsFound.length})
+                    </p>
+                    <ul className="max-h-40 space-y-1 overflow-y-auto text-[11px]">
+                      {r.buttons.buttonsFound.map((b, bIdx) => (
+                        <li
+                          key={bIdx}
+                          className="flex flex-col gap-0.5 rounded-lg bg-[var(--bg-surface-secondary)] px-2.5 py-1.5 sm:flex-row sm:items-center sm:justify-between"
+                        >
+                          <strong className="text-[var(--text-primary)]">
+                            {b.name}
+                          </strong>
+                          <span className="truncate font-mono text-[#7047F5]">
+                            {b.link}
+                          </span>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
               </div>
             );
           })}

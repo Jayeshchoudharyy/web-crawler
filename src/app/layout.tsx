@@ -66,7 +66,7 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
 
         <main className="flex-1">{children}</main>
 
-        <footer className="border-t border-[var(--border-subtle)] bg-[var(--bg-surface)] py-3.5 text-center text-xs text-[var(--text-secondary)]">
+        <footer className="border-t border-[var(--border-subtle)] bg-[var(--bg-surface)] py-3.5 pb-16 text-center text-xs text-[var(--text-secondary)] lg:pb-3.5">
           WebQA Studio (AstroCrawler) • Next.js Self-Crawler + Turso Cloud +
           Vercel Cron + SMTP / Resend
         </footer>

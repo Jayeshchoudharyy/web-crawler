@@ -71,6 +71,10 @@ export interface ButtonAudit {
   sameLinkStatus: "all_matched" | "mismatched" | "no_links" | "skipped";
   matchedLink: string | null;
   mismatchedButtons: MismatchedButton[];
+  paymentSameLinkStatus?: "all_matched" | "mismatched" | "none";
+  paymentMatchedLink?: string | null;
+  paymentMismatchedButtons?: MismatchedButton[];
+  paymentButtonsFound?: Array<{ name: string; link: string }>;
   buttonsFound: Array<{ name: string; link: string }>;
   issues: ButtonIssue[];
 }

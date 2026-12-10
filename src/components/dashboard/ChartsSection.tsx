@@ -23,6 +23,7 @@ export function ChartsSection({
   latestResults,
 }: ChartsSectionProps) {
   const [timeRange, setTimeRange] = useState<TimeRange>("7d");
+  const [activeRunIdx, setActiveRunIdx] = useState<number | null>(null);
 
   const filteredRuns = useMemo(() => {
     const matched = filterByTimeRange(runs, (r) => r.started_at, timeRange);
@@ -161,32 +162,47 @@ export function ChartsSection({
       ) : (
         <div className="grid gap-4 lg:grid-cols-2">
           {/* 1. Crawl Success Rate Chart */}
-          <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5 shadow-2xs">
-            <div className="flex items-center justify-between">
+          <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5 shadow-2xs transition hover:border-[#7047F5]/40">
+            <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2">
                 <ShieldCheck className="h-4 w-4 text-[#10B981]" />
                 <h3 className="text-sm font-semibold text-[var(--text-primary)]">
                   Crawl Success Rate
                 </h3>
               </div>
-              <span className="text-xs font-semibold text-[#10B981]">
-                Latest: {runSeries[runSeries.length - 1]?.successRate ?? 0}%
+              <span className="rounded-full bg-[#10B981]/10 px-2.5 py-0.5 text-[11px] font-semibold text-[#10B981]">
+                {activeRunIdx !== null && runSeries[activeRunIdx]
+                  ? `Run ${runSeries[activeRunIdx].label}: ${runSeries[activeRunIdx].successRate}%`
+                  : `Latest: ${runSeries[runSeries.length - 1]?.successRate ?? 0}%`}
               </span>
             </div>
             <div className="mt-4">
-              <div className="flex h-36 items-end gap-2">
-                {runSeries.map((pt) => (
-                  <div
+              <div className="flex h-36 items-end gap-1.5 sm:gap-2">
+                {runSeries.map((pt, idx) => (
+                  <button
                     key={pt.id}
-                    className="group flex flex-1 flex-col items-center gap-1"
+                    type="button"
+                    onMouseEnter={() => setActiveRunIdx(idx)}
+                    onClick={() => setActiveRunIdx(idx)}
+                    className="group flex flex-1 flex-col items-center gap-1 cursor-pointer focus:outline-none"
                     title={`Run ${pt.label} (${pt.date}): ${pt.successRate}%`}
                   >
-                    <span className="text-[10px] font-medium text-[var(--text-secondary)] opacity-0 transition group-hover:opacity-100">
+                    <span
+                      className={`text-[10px] font-semibold transition ${
+                        activeRunIdx === idx
+                          ? "text-[var(--text-primary)] opacity-100"
+                          : "text-[var(--text-secondary)] opacity-0 group-hover:opacity-100"
+                      }`}
+                    >
                       {pt.successRate}%
                     </span>
-                    <div className="flex h-28 w-full items-end rounded-md bg-[var(--bg-surface-secondary)] p-0.5">
+                    <div
+                      className={`flex h-28 w-full items-end rounded-md bg-[var(--bg-surface-secondary)] p-0.5 transition ${
+                        activeRunIdx === idx ? "ring-1 ring-[#7047F5]" : ""
+                      }`}
+                    >
                       <div
-                        className="w-full rounded-sm transition-all"
+                        className="w-full rounded-sm transition-all duration-300"
                         style={{
                           height: `${Math.max(4, pt.successRate)}%`,
                           backgroundColor:
@@ -201,48 +217,63 @@ export function ChartsSection({
                     <span className="text-[10px] text-[var(--text-secondary)]">
                       {pt.label}
                     </span>
-                  </div>
+                  </button>
                 ))}
               </div>
             </div>
           </div>
 
           {/* 2. Website Response Time Chart */}
-          <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5 shadow-2xs">
-            <div className="flex items-center justify-between">
+          <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5 shadow-2xs transition hover:border-[#7047F5]/40">
+            <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2">
                 <Clock className="h-4 w-4 text-[#7047F5]" />
                 <h3 className="text-sm font-semibold text-[var(--text-primary)]">
                   Website Response Time (ms)
                 </h3>
               </div>
-              <span className="text-xs font-semibold text-[#8B5CF6]">
-                Latest: {runSeries[runSeries.length - 1]?.avgResponseMs ?? 0} ms
+              <span className="rounded-full bg-[#8B5CF6]/10 px-2.5 py-0.5 text-[11px] font-semibold text-[#8B5CF6]">
+                {activeRunIdx !== null && runSeries[activeRunIdx]
+                  ? `Run ${runSeries[activeRunIdx].label}: ${runSeries[activeRunIdx].avgResponseMs}ms`
+                  : `Latest: ${runSeries[runSeries.length - 1]?.avgResponseMs ?? 0}ms`}
               </span>
             </div>
             <div className="mt-4">
-              <div className="flex h-36 items-end gap-2">
-                {runSeries.map((pt) => {
+              <div className="flex h-36 items-end gap-1.5 sm:gap-2">
+                {runSeries.map((pt, idx) => {
                   const pct = Math.round((pt.avgResponseMs / maxMs) * 100);
                   return (
-                    <div
+                    <button
                       key={pt.id}
-                      className="group flex flex-1 flex-col items-center gap-1"
+                      type="button"
+                      onMouseEnter={() => setActiveRunIdx(idx)}
+                      onClick={() => setActiveRunIdx(idx)}
+                      className="group flex flex-1 flex-col items-center gap-1 cursor-pointer focus:outline-none"
                       title={`Run ${pt.label} (${pt.date}): ${pt.avgResponseMs}ms`}
                     >
-                      <span className="text-[10px] font-medium text-[var(--text-secondary)] opacity-0 transition group-hover:opacity-100">
+                      <span
+                        className={`text-[10px] font-semibold transition ${
+                          activeRunIdx === idx
+                            ? "text-[var(--text-primary)] opacity-100"
+                            : "text-[var(--text-secondary)] opacity-0 group-hover:opacity-100"
+                        }`}
+                      >
                         {pt.avgResponseMs}
                       </span>
-                      <div className="flex h-28 w-full items-end rounded-md bg-[var(--bg-surface-secondary)] p-0.5">
+                      <div
+                        className={`flex h-28 w-full items-end rounded-md bg-[var(--bg-surface-secondary)] p-0.5 transition ${
+                          activeRunIdx === idx ? "ring-1 ring-[#7047F5]" : ""
+                        }`}
+                      >
                         <div
-                          className="w-full rounded-sm bg-[#7047F5] transition-all"
+                          className="w-full rounded-sm bg-[#7047F5] transition-all duration-300"
                           style={{ height: `${Math.max(6, pct)}%` }}
                         />
                       </div>
                       <span className="text-[10px] text-[var(--text-secondary)]">
                         {pt.label}
                       </span>
-                    </div>
+                    </button>
                   );
                 })}
               </div>
