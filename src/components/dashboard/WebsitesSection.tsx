@@ -418,15 +418,15 @@ export function WebsitesSection({
   };
 
   return (
-    <div className="space-y-6">
-      <div className="grid gap-6 xl:grid-cols-12">
+    <div className="min-w-0 space-y-6">
+      <div className="grid grid-cols-1 gap-6 xl:grid-cols-12">
         {/* Left: Simple Add URLs Card */}
         <form
           onSubmit={handleAddTargets}
-          className="space-y-4 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5 shadow-2xs xl:col-span-4"
+          className="min-w-0 space-y-4 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4 shadow-2xs sm:p-5 xl:col-span-4"
         >
-          <div className="flex items-center justify-between">
-            <div>
+          <div className="flex flex-wrap items-start justify-between gap-2.5">
+            <div className="min-w-0">
               <h2 className="text-base font-bold text-[var(--text-primary)]">
                 Add Website URLs
               </h2>
@@ -434,7 +434,7 @@ export function WebsitesSection({
                 Auto-saved permanently for twice-daily automation.
               </p>
             </div>
-            <div className="inline-flex rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface-secondary)] p-0.5 text-xs font-medium">
+            <div className="inline-flex shrink-0 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface-secondary)] p-0.5 text-xs font-medium">
               <button
                 type="button"
                 onClick={() => setAddMode("bulk")}
@@ -529,7 +529,7 @@ export function WebsitesSection({
             </select>
           </div>
 
-          <div className="grid grid-cols-2 gap-2 text-xs">
+          <div className="grid grid-cols-1 gap-2 text-xs sm:grid-cols-2">
             {[
               {
                 label: "Button Errors",
@@ -707,11 +707,11 @@ export function WebsitesSection({
         </form>
 
         {/* Right: Managed URLs Directory */}
-        <div className="space-y-4 xl:col-span-8">
-          <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5 shadow-2xs">
+        <div className="min-w-0 space-y-4 xl:col-span-8">
+          <div className="min-w-0 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4 shadow-2xs sm:p-5">
             {/* Search / Filter / Sort Bar */}
             <div className="flex flex-col gap-3 border-b border-[var(--border-subtle)] pb-4 lg:flex-row lg:items-center lg:justify-between">
-              <div>
+              <div className="min-w-0">
                 <h2 className="text-base font-bold text-[var(--text-primary)]">
                   Monitored Websites &amp; URLs ({filteredTargets.length})
                 </h2>
@@ -721,45 +721,47 @@ export function WebsitesSection({
                 </p>
               </div>
 
-              <div className="flex flex-wrap items-center gap-2">
-                <div className="relative">
+              <div className="grid w-full grid-cols-1 gap-2 sm:flex sm:w-auto sm:flex-wrap sm:items-center">
+                <div className="relative w-full sm:w-48">
                   <Search className="pointer-events-none absolute left-2.5 top-2 h-3.5 w-3.5 text-[var(--text-secondary)]" />
                   <input
                     type="search"
                     value={search}
                     onChange={(e) => setSearch(e.target.value)}
                     placeholder="Search URL or name..."
-                    className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface-secondary)] py-1.5 pl-8 pr-3 text-xs text-[var(--text-primary)] focus:border-[#7047F5] focus:outline-none"
+                    className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface-secondary)] py-1.5 pl-8 pr-3 text-xs text-[var(--text-primary)] focus:border-[#7047F5] focus:outline-none"
                   />
                 </div>
-                <select
-                  value={categoryFilter}
-                  onChange={(e) =>
-                    setCategoryFilter(e.target.value as TargetCategory | "all")
-                  }
-                  className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface-secondary)] px-2.5 py-1.5 text-xs text-[var(--text-primary)]"
-                >
-                  <option value="all">All Categories</option>
-                  {CATEGORY_OPTIONS.map((c) => (
-                    <option key={c.value} value={c.value}>
-                      {c.label}
-                    </option>
-                  ))}
-                </select>
-                <select
-                  value={statusFilter}
-                  onChange={(e) =>
-                    setStatusFilter(
-                      e.target.value as "all" | "active" | "paused" | "failing"
-                    )
-                  }
-                  className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface-secondary)] px-2.5 py-1.5 text-xs text-[var(--text-primary)]"
-                >
-                  <option value="all">All Status</option>
-                  <option value="active">Active</option>
-                  <option value="paused">Paused</option>
-                  <option value="failing">Failing</option>
-                </select>
+                <div className="grid grid-cols-2 gap-2 sm:contents">
+                  <select
+                    value={categoryFilter}
+                    onChange={(e) =>
+                      setCategoryFilter(e.target.value as TargetCategory | "all")
+                    }
+                    className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface-secondary)] px-2.5 py-1.5 text-xs text-[var(--text-primary)] sm:w-auto"
+                  >
+                    <option value="all">All Categories</option>
+                    {CATEGORY_OPTIONS.map((c) => (
+                      <option key={c.value} value={c.value}>
+                        {c.label}
+                      </option>
+                    ))}
+                  </select>
+                  <select
+                    value={statusFilter}
+                    onChange={(e) =>
+                      setStatusFilter(
+                        e.target.value as "all" | "active" | "paused" | "failing"
+                      )
+                    }
+                    className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface-secondary)] px-2.5 py-1.5 text-xs text-[var(--text-primary)] sm:w-auto"
+                  >
+                    <option value="all">All Status</option>
+                    <option value="active">Active</option>
+                    <option value="paused">Paused</option>
+                    <option value="failing">Failing</option>
+                  </select>
+                </div>
                 <select
                   value={sortBy}
                   onChange={(e) =>
@@ -771,7 +773,7 @@ export function WebsitesSection({
                         | "issues"
                     )
                   }
-                  className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface-secondary)] px-2.5 py-1.5 text-xs text-[var(--text-primary)]"
+                  className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface-secondary)] px-2.5 py-1.5 text-xs text-[var(--text-primary)] sm:w-auto"
                 >
                   <option value="newest">Newest</option>
                   <option value="name">Name A–Z</option>
@@ -912,8 +914,160 @@ export function WebsitesSection({
               </form>
             )}
 
-            {/* Table */}
-            <div className="mt-4 overflow-x-auto">
+            {/* Mobile Card List (< md) */}
+            <div className="mt-4 space-y-2.5 md:hidden">
+              {filteredTargets.length > 0 && (
+                <label className="flex items-center justify-between rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface-secondary)]/50 px-3 py-2 text-xs font-medium text-[var(--text-secondary)]">
+                  <span className="inline-flex items-center gap-2">
+                    <input
+                      type="checkbox"
+                      checked={allVisibleSelected}
+                      onChange={toggleSelectAll}
+                      aria-label="Select all visible URLs"
+                    />
+                    Select all ({filteredTargets.length})
+                  </span>
+                  <span>{selectedIds.length} selected</span>
+                </label>
+              )}
+
+              {filteredTargets.length === 0 ? (
+                <div className="rounded-xl border border-dashed border-[var(--border-subtle)] py-10 text-center text-xs text-[var(--text-secondary)]">
+                  No URLs match the current filter.
+                </div>
+              ) : (
+                filteredTargets.map((t) => {
+                  const res = latestByTargetId.get(t.id);
+                  const issueCount = res ? res.error_messages.length : null;
+                  return (
+                    <div
+                      key={`m-${t.id}`}
+                      className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface-secondary)]/35 p-3.5 text-xs"
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="flex min-w-0 items-start gap-2.5">
+                          <input
+                            type="checkbox"
+                            checked={selectedIds.includes(t.id)}
+                            onChange={() => toggleSelectOne(t.id)}
+                            aria-label={`Select ${t.name}`}
+                            className="mt-0.5 shrink-0"
+                          />
+                          <div className="min-w-0">
+                            <p className="truncate font-semibold text-[var(--text-primary)]">
+                              {t.name}
+                            </p>
+                            <p className="break-all text-[11px] text-[var(--text-secondary)]">
+                              {t.url}
+                            </p>
+                            <p className="mt-0.5 text-[10px] text-[var(--text-secondary)]">
+                              Last crawl:{" "}
+                              {res ? formatShortDate(res.checked_at) : "Not Tested"}
+                            </p>
+                          </div>
+                        </div>
+                        {res ? (
+                          <span
+                            className={`shrink-0 rounded-full px-2 py-0.5 text-[11px] font-semibold ${
+                              res.expected_ok
+                                ? "bg-[#10B981]/15 text-[#10B981]"
+                                : "bg-[#EF4444]/15 text-[#EF4444]"
+                            }`}
+                          >
+                            {res.status_code ?? "ERR"}
+                          </span>
+                        ) : (
+                          <span className="shrink-0 text-[11px] text-[var(--text-secondary)]">
+                            Not Tested
+                          </span>
+                        )}
+                      </div>
+
+                      <div className="mt-2.5 flex flex-wrap items-center gap-1.5 text-[11px]">
+                        <span className="rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface-secondary)] px-2 py-0.5 font-medium text-[var(--text-primary)]">
+                          {CATEGORY_LABELS[t.category] || "Custom"}
+                        </span>
+                        <span className="rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 py-0.5 font-mono text-[var(--text-primary)]">
+                          {res ? `${res.response_time_ms}ms` : "—"}
+                        </span>
+                        <span
+                          className={`rounded-md border border-[var(--border-subtle)] px-2 py-0.5 font-semibold ${
+                            issueCount === null
+                              ? "text-[var(--text-secondary)]"
+                              : issueCount === 0
+                                ? "text-[#10B981]"
+                                : "text-[#EF4444]"
+                          }`}
+                        >
+                          {issueCount === null
+                            ? "Issues: —"
+                            : `${issueCount} issue${issueCount === 1 ? "" : "s"}`}
+                        </span>
+                        <span
+                          className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 font-medium ${
+                            t.enabled === 1
+                              ? "bg-[#10B981]/10 text-[#10B981]"
+                              : "bg-[var(--bg-surface-secondary)] text-[var(--text-secondary)]"
+                          }`}
+                        >
+                          <span
+                            className={`h-1.5 w-1.5 rounded-full ${
+                              t.enabled === 1
+                                ? "bg-[#10B981]"
+                                : "bg-[var(--text-secondary)]"
+                            }`}
+                          />
+                          {t.enabled === 1 ? "2x Daily" : "Paused"}
+                        </span>
+                      </div>
+
+                      <div className="mt-2.5 flex flex-wrap items-center justify-end gap-1.5 border-t border-[var(--border-subtle)] pt-2.5">
+                        <button
+                          type="button"
+                          disabled={crawlingTargetId === t.id}
+                          onClick={() => onRunCrawl(t.id)}
+                          className="inline-flex items-center gap-1 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 py-1 text-[11px] font-medium text-[var(--text-primary)] hover:border-[#7047F5]/60 cursor-pointer"
+                        >
+                          <Play className="h-3 w-3" /> Test
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setEditingTarget(t)}
+                          className="inline-flex items-center gap-1 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 py-1 text-[11px] font-medium text-[var(--text-primary)] hover:border-[#7047F5]/60 cursor-pointer"
+                        >
+                          <Pencil className="h-3 w-3" /> Edit
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleToggleTarget(t)}
+                          className="inline-flex items-center gap-1 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 py-1 text-[11px] font-medium text-[var(--text-primary)] hover:border-[#7047F5]/60 cursor-pointer"
+                        >
+                          {t.enabled === 1 ? (
+                            <>
+                              <Pause className="h-3 w-3" /> Pause
+                            </>
+                          ) : (
+                            <>
+                              <Play className="h-3 w-3 text-[#10B981]" /> Resume
+                            </>
+                          )}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteTarget(t.id)}
+                          className="inline-flex items-center gap-1 rounded-md border border-[#EF4444]/30 px-2.5 py-1 text-[11px] font-medium text-[#EF4444] hover:bg-[#EF4444]/10 cursor-pointer"
+                        >
+                          <Trash2 className="h-3 w-3" /> Delete
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })
+              )}
+            </div>
+
+            {/* Table (>= md) */}
+            <div className="mt-4 hidden overflow-x-auto md:block">
               <table className="w-full min-w-[740px] border-collapse text-left text-xs">
                 <thead>
                   <tr className="border-b border-[var(--border-subtle)] text-[11px] font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
@@ -1099,17 +1253,17 @@ export function WebsitesSection({
                 {savedLists.map((list) => (
                   <div
                     key={list.id}
-                    className="flex items-center justify-between gap-2 py-2 text-xs"
+                    className="flex flex-wrap items-center justify-between gap-2 py-2 text-xs"
                   >
-                    <div>
-                      <p className="font-medium text-[var(--text-primary)]">
+                    <div className="min-w-0">
+                      <p className="truncate font-medium text-[var(--text-primary)]">
                         {list.name}
                       </p>
                       <p className="text-[11px] text-[var(--text-secondary)]">
                         {list.links_json.length} link(s)
                       </p>
                     </div>
-                    <div className="flex gap-1.5">
+                    <div className="flex shrink-0 gap-1.5">
                       <button
                         type="button"
                         onClick={async () => {
