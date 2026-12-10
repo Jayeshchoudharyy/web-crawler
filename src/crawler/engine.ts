@@ -163,17 +163,13 @@ function checkUrlReachabilityCached(
             headers: { "User-Agent": USER_AGENT },
           });
           await headRes.body?.cancel().catch(() => {});
-          if (
-            headRes.status !== 405 &&
-            headRes.status !== 403 &&
-            headRes.status !== 501
-          ) {
+          if (headRes.status >= 200 && headRes.status < 400) {
             return {
               statusCode: headRes.status,
-              ok: headRes.status >= 200 && headRes.status < 400,
+              ok: true,
               bodySnippet: "",
               durationMs: Date.now() - startMs,
-              error: headRes.ok ? null : describeHttpStatus(headRes.status),
+              error: null,
             };
           }
         } catch {
@@ -255,8 +251,26 @@ function extractOnclickUrl(onclickAttr?: string): string | null {
   return match ? match[0] : null;
 }
 
+const NON_PAYMENT_SOCIAL_DOMAINS = [
+  "whatsapp.com",
+  "wa.me",
+  "youtube.com",
+  "youtu.be",
+  "instagram.com",
+  "facebook.com",
+  "fb.com",
+  "t.me",
+  "telegram.me",
+  "linkedin.com",
+  "twitter.com",
+  "x.com",
+];
+
 function isPaymentLinkButton(url: string, label: string): boolean {
   const lowerUrl = url.toLowerCase();
+  if (NON_PAYMENT_SOCIAL_DOMAINS.some((d) => lowerUrl.includes(d))) {
+    return false;
+  }
   return (
     PAYMENT_DOMAINS.some((d) => lowerUrl.includes(d)) ||
     PAYMENT_KEYWORDS.test(label) ||
@@ -439,7 +453,8 @@ async function auditButtons(
     return best;
   };
 
-  // Check only Payment Button Links (if any exist on page) share the exact same payment URL
+  // Check ONLY when at least one payment link is present on the page;
+  // then verify all linked buttons across the whole page contain that same payment link.
   let paymentSameLinkStatus: "all_matched" | "mismatched" | "none" = "none";
   let paymentMatchedLink: string | null = null;
   const paymentMismatchedButtons: MismatchedButton[] = [];
@@ -454,7 +469,7 @@ async function auditButtons(
       paymentButtonsFound,
       expectedOverride
     );
-    for (const btn of paymentButtonsFound) {
+    for (const btn of linkedButtons) {
       if (btn.link !== paymentMatchedLink) {
         paymentMismatchedButtons.push({ name: btn.name, link: btn.link });
       }
