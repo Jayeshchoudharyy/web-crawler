@@ -439,8 +439,8 @@ export function CrawlerDashboard({
               <Menu className="h-4 w-4" />
               <span>Menu</span>
             </button>
-            <span className="text-xs font-medium text-[var(--text-secondary)]">
-              Workspace /{" "}
+            <span className="truncate text-xs font-medium text-[var(--text-secondary)]">
+              <span className="hidden sm:inline">Workspace / </span>
               <strong className="text-[var(--text-primary)]">
                 {navItems.find((n) => n.id === activeSection)?.label}
               </strong>
