@@ -23,9 +23,13 @@ import type {
 } from "@/types/crawler";
 import {
   CATEGORY_LABELS,
-  CATEGORY_OPTIONS,
   formatShortDate,
 } from "./types";
+
+const CATEGORY_OPTIONS_TWO: Array<{ value: TargetCategory; label: string }> = [
+  { value: "landing", label: "Landing Page" },
+  { value: "thank_you", label: "Thank-You Page" },
+];
 
 function parseBulkLinkLines(raw: string) {
   const lines = raw
@@ -83,21 +87,16 @@ export function WebsitesSection({
   onRunCrawl,
   onBanner,
 }: WebsitesSectionProps) {
-  // Add URL Form
+  // Section 1: Landing Pages (Load, Speed & Payment Link Match)
   const [addMode, setAddMode] = useState<"bulk" | "single">("bulk");
   const [bulkLinks, setBulkLinks] = useState("");
   const [singleName, setSingleName] = useState("");
   const [singleUrl, setSingleUrl] = useState("");
-  const [category, setCategory] = useState<TargetCategory>("landing");
   const [expectedStatuses, setExpectedStatuses] = useState("200,201");
   const [requiredText, setRequiredText] = useState("");
-  const [checkButtons, setCheckButtons] = useState(true);
-  const [checkSameButtonLink, setCheckSameButtonLink] = useState(true);
   const [expectedButtonLink, setExpectedButtonLink] = useState("");
   const [buttonSelector, setButtonSelector] = useState("");
-  const [checkTimers, setCheckTimers] = useState(true);
   const [timerSelector, setTimerSelector] = useState("");
-  const [checkPaymentLinks, setCheckPaymentLinks] = useState(true);
   const [paymentSelector, setPaymentSelector] = useState("");
   const [saveFileName, setSaveFileName] = useState("");
   const [savingTarget, setSavingTarget] = useState(false);
@@ -105,7 +104,7 @@ export function WebsitesSection({
   const [showAdvanced, setShowAdvanced] = useState(false);
   const [showSavedLists, setShowSavedLists] = useState(false);
 
-  // Section 2: Thank-You Pages (WhatsApp Button Link Check)
+  // Section 2: Thank-You Pages (Load, Speed & WhatsApp Button Link Check)
   const [tyMode, setTyMode] = useState<"bulk" | "single">("bulk");
   const [tyBulkLinks, setTyBulkLinks] = useState("");
   const [tySingleName, setTySingleName] = useState("");
@@ -117,9 +116,6 @@ export function WebsitesSection({
     "all" | "landing_payment" | "thank_you"
   >("all");
   const [search, setSearch] = useState("");
-  const [categoryFilter, setCategoryFilter] = useState<TargetCategory | "all">(
-    "all"
-  );
   const [statusFilter, setStatusFilter] = useState<
     "all" | "active" | "paused" | "failing"
   >("all");
@@ -174,9 +170,6 @@ export function WebsitesSection({
       if (sectionTab === "landing_payment" && t.category === "thank_you") {
         return false;
       }
-      if (categoryFilter !== "all" && t.category !== categoryFilter) {
-        return false;
-      }
       const res = latestByTargetId.get(t.id);
       if (statusFilter === "active" && t.enabled !== 1) return false;
       if (statusFilter === "paused" && t.enabled !== 0) return false;
@@ -213,7 +206,6 @@ export function WebsitesSection({
     targets,
     sectionTab,
     search,
-    categoryFilter,
     statusFilter,
     sortBy,
     latestByTargetId,
@@ -237,75 +229,88 @@ export function WebsitesSection({
     );
   };
 
+  const submitSectionTargets = async (opts: {
+    sectionType: "landing" | "thank_you";
+    mode: "bulk" | "single";
+    rawLinks: string;
+    validCount: number;
+    singleNameVal: string;
+    singleUrlVal: string;
+  }) => {
+    const isThankYou = opts.sectionType === "thank_you";
+    const payload = {
+      category: (isThankYou ? "thank_you" : "landing") satisfies TargetCategory,
+      expected_statuses: isThankYou ? "200,201" : expectedStatuses,
+      check_buttons: true,
+      check_same_button_link: true,
+      check_timers: false,
+      check_payment_links: !isThankYou,
+      ...(isThankYou
+        ? {}
+        : {
+            expected_button_link: expectedButtonLink,
+            button_selector: buttonSelector,
+            timer_selector: timerSelector,
+            payment_selector: paymentSelector,
+            required_text: requiredText,
+          }),
+    };
+
+    if (opts.mode === "bulk") {
+      if (opts.validCount === 0) {
+        throw new Error("Please enter at least one valid http:// or https:// URL.");
+      }
+      const res = await fetch("/api/targets/bulk", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ rawLinks: opts.rawLinks, ...payload }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Failed to save links");
+      onBanner({
+        type: "success",
+        text: `Saved ${data.insertedCount} ${
+          isThankYou ? "Thank-You" : "Landing Page"
+        } URL(s)!`,
+      });
+    } else {
+      const res = await fetch("/api/targets", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          name: opts.singleNameVal,
+          url: opts.singleUrlVal,
+          ...payload,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Failed to save URL");
+      onBanner({
+        type: "success",
+        text: `Saved ${isThankYou ? "Thank-You" : "Landing Page"} URL!`,
+      });
+    }
+    await onRefresh();
+  };
+
   const handleAddTargets = async (e: React.FormEvent) => {
     e.preventDefault();
     setSavingTarget(true);
     onBanner(null);
-
     try {
-      if (addMode === "bulk") {
-        if (parsedBulkPreview.valid.length === 0) {
-          throw new Error("Please enter at least one valid http:// or https:// URL.");
-        }
-        const res = await fetch("/api/targets/bulk", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            rawLinks: bulkLinks,
-            category,
-            expected_statuses: expectedStatuses,
-            check_buttons: checkButtons,
-            check_same_button_link: checkSameButtonLink,
-            expected_button_link: expectedButtonLink,
-            button_selector: buttonSelector,
-            check_timers: checkTimers,
-            timer_selector: timerSelector,
-            check_payment_links: checkPaymentLinks,
-            payment_selector: paymentSelector,
-            required_text: requiredText,
-          }),
-        });
-        const data = await res.json();
-        if (!res.ok) throw new Error(data.error || "Failed to save links");
-        setBulkLinks("");
-        onBanner({
-          type: "success",
-          text: `Saved ${data.insertedCount} URL(s) to Automation Monitor & Archive!${
-            data.skippedInvalid?.length
-              ? ` (Skipped ${data.skippedInvalid.length} invalid line(s))`
-              : ""
-          }`,
-        });
-      } else {
-        const res = await fetch("/api/targets", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            name: singleName,
-            url: singleUrl,
-            category,
-            expected_statuses: expectedStatuses,
-            check_buttons: checkButtons,
-            check_same_button_link: checkSameButtonLink,
-            expected_button_link: expectedButtonLink,
-            button_selector: buttonSelector,
-            check_timers: checkTimers,
-            timer_selector: timerSelector,
-            check_payment_links: checkPaymentLinks,
-            payment_selector: paymentSelector,
-            required_text: requiredText,
-          }),
-        });
-        const data = await res.json();
-        if (!res.ok) throw new Error(data.error || "Failed to save URL");
+      await submitSectionTargets({
+        sectionType: "landing",
+        mode: addMode,
+        rawLinks: bulkLinks,
+        validCount: parsedBulkPreview.valid.length,
+        singleNameVal: singleName,
+        singleUrlVal: singleUrl,
+      });
+      if (addMode === "bulk") setBulkLinks("");
+      else {
         setSingleName("");
         setSingleUrl("");
-        onBanner({
-          type: "success",
-          text: "Saved URL to Automation Monitor & permanent archive!",
-        });
       }
-      await onRefresh();
     } catch (err) {
       onBanner({
         type: "error",
@@ -320,61 +325,20 @@ export function WebsitesSection({
     e.preventDefault();
     setSavingThankYou(true);
     onBanner(null);
-
     try {
-      if (tyMode === "bulk") {
-        if (parsedThankYouPreview.valid.length === 0) {
-          throw new Error(
-            "Please enter at least one valid Thank-You http:// or https:// URL."
-          );
-        }
-        const res = await fetch("/api/targets/bulk", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            rawLinks: tyBulkLinks,
-            category: "thank_you" satisfies TargetCategory,
-            expected_statuses: "200,201",
-            check_buttons: true,
-            check_same_button_link: true,
-            check_timers: false,
-            check_payment_links: false,
-          }),
-        });
-        const data = await res.json();
-        if (!res.ok)
-          throw new Error(data.error || "Failed to save Thank-You URLs");
-        setTyBulkLinks("");
-        onBanner({
-          type: "success",
-          text: `Saved ${data.insertedCount} Thank-You URL(s) for WhatsApp button verification!`,
-        });
-      } else {
-        const res = await fetch("/api/targets", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            name: tySingleName,
-            url: tySingleUrl,
-            category: "thank_you" satisfies TargetCategory,
-            expected_statuses: "200,201",
-            check_buttons: true,
-            check_same_button_link: true,
-            check_timers: false,
-            check_payment_links: false,
-          }),
-        });
-        const data = await res.json();
-        if (!res.ok)
-          throw new Error(data.error || "Failed to save Thank-You URL");
+      await submitSectionTargets({
+        sectionType: "thank_you",
+        mode: tyMode,
+        rawLinks: tyBulkLinks,
+        validCount: parsedThankYouPreview.valid.length,
+        singleNameVal: tySingleName,
+        singleUrlVal: tySingleUrl,
+      });
+      if (tyMode === "bulk") setTyBulkLinks("");
+      else {
         setTySingleName("");
         setTySingleUrl("");
-        onBanner({
-          type: "success",
-          text: "Saved Thank-You URL for WhatsApp button verification!",
-        });
       }
-      await onRefresh();
     } catch (err) {
       onBanner({
         type: "error",
@@ -532,168 +496,115 @@ export function WebsitesSection({
 
   return (
     <div className="min-w-0 space-y-6">
-      <div className="grid grid-cols-1 gap-6 xl:grid-cols-12">
-        {/* Left: Two Dedicated Input Sections (1. Landing/Payment, 2. Thank-You WhatsApp) */}
-        <div className="min-w-0 space-y-6 xl:col-span-4">
-          <form
-            onSubmit={handleAddTargets}
-            className="min-w-0 space-y-4 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4 shadow-2xs sm:p-5"
-          >
+      {/* Top Row: Two Completely Separate Link Input Sections (Landing Pages & Thank-You Pages) */}
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+        {/* Section 1: Landing Pages */}
+        <form
+          onSubmit={handleAddTargets}
+          className="flex min-w-0 flex-col justify-between space-y-4 rounded-2xl border border-[#7047F5]/30 bg-[var(--bg-surface)] p-4 shadow-2xs sm:p-5"
+        >
+          <div className="space-y-4">
             <div className="flex flex-wrap items-start justify-between gap-2.5">
               <div className="min-w-0">
                 <h2 className="text-base font-bold text-[var(--text-primary)]">
-                  1. Landing &amp; Payment Pages
+                  1. Landing Pages
                 </h2>
                 <p className="text-xs text-[var(--text-secondary)]">
-                  Checks loading, speed, and if a payment link exists, verifies
-                  all page buttons match it.
+                  Checks page loading, speed, and if a payment link exists,
+                  verifies all page buttons match it.
                 </p>
               </div>
-            <div className="inline-flex shrink-0 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface-secondary)] p-0.5 text-xs font-medium">
-              <button
-                type="button"
-                onClick={() => setAddMode("bulk")}
-                className={`rounded-md px-2.5 py-1 cursor-pointer ${
-                  addMode === "bulk"
-                    ? "bg-[#7047F5] text-white"
-                    : "text-[var(--text-secondary)]"
-                }`}
-              >
-                Multiple
-              </button>
-              <button
-                type="button"
-                onClick={() => setAddMode("single")}
-                className={`rounded-md px-2.5 py-1 cursor-pointer ${
-                  addMode === "single"
-                    ? "bg-[#7047F5] text-white"
-                    : "text-[var(--text-secondary)]"
-                }`}
-              >
-                Single
-              </button>
+              <div className="inline-flex shrink-0 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface-secondary)] p-0.5 text-xs font-medium">
+                <button
+                  type="button"
+                  onClick={() => setAddMode("bulk")}
+                  className={`rounded-md px-2.5 py-1 cursor-pointer ${
+                    addMode === "bulk"
+                      ? "bg-[#7047F5] text-white"
+                      : "text-[var(--text-secondary)]"
+                  }`}
+                >
+                  Multiple
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setAddMode("single")}
+                  className={`rounded-md px-2.5 py-1 cursor-pointer ${
+                    addMode === "single"
+                      ? "bg-[#7047F5] text-white"
+                      : "text-[var(--text-secondary)]"
+                  }`}
+                >
+                  Single
+                </button>
+              </div>
             </div>
+
+            {addMode === "bulk" ? (
+              <div>
+                <div className="mb-1 flex items-center justify-between text-xs">
+                  <label className="font-medium text-[var(--text-primary)]">
+                    Paste Landing Page URLs (one per line)
+                  </label>
+                  <span className="font-medium text-[#10B981]">
+                    {parsedBulkPreview.valid.length} valid
+                    {parsedBulkPreview.invalid.length > 0 &&
+                      ` • ${parsedBulkPreview.invalid.length} invalid`}
+                  </span>
+                </div>
+                <textarea
+                  required
+                  rows={5}
+                  value={bulkLinks}
+                  onChange={(e) => setBulkLinks(e.target.value)}
+                  placeholder={`https://yoursite.com/workshop/\nhttps://yoursite.com/offer/`}
+                  className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface-secondary)] px-3 py-2 font-mono text-xs text-[var(--text-primary)] focus:border-[#7047F5] focus:outline-none"
+                />
+              </div>
+            ) : (
+              <div className="space-y-3">
+                <div>
+                  <label className="mb-1 block text-xs font-medium text-[var(--text-primary)]">
+                    Landing Page Name
+                  </label>
+                  <input
+                    required
+                    type="text"
+                    value={singleName}
+                    onChange={(e) => setSingleName(e.target.value)}
+                    placeholder="Workshop Landing Page"
+                    className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface-secondary)] px-3 py-2 text-xs text-[var(--text-primary)] focus:border-[#7047F5] focus:outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-medium text-[var(--text-primary)]">
+                    Landing Page URL
+                  </label>
+                  <input
+                    required
+                    type="url"
+                    value={singleUrl}
+                    onChange={(e) => setSingleUrl(e.target.value)}
+                    placeholder="https://yoursite.com/workshop/"
+                    className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface-secondary)] px-3 py-2 text-xs text-[var(--text-primary)] focus:border-[#7047F5] focus:outline-none"
+                  />
+                </div>
+              </div>
+            )}
           </div>
 
-          {addMode === "bulk" ? (
-            <div>
-              <div className="mb-1 flex items-center justify-between text-xs">
-                <label className="font-medium text-[var(--text-primary)]">
-                  Paste URLs (one per line)
-                </label>
-                <span className="font-medium text-[#10B981]">
-                  {parsedBulkPreview.valid.length} valid
-                  {parsedBulkPreview.invalid.length > 0 &&
-                    ` • ${parsedBulkPreview.invalid.length} invalid`}
-                </span>
-              </div>
-              <textarea
-                required
-                rows={5}
-                value={bulkLinks}
-                onChange={(e) => setBulkLinks(e.target.value)}
-                placeholder={`https://yoursite.com/page-1\nhttps://yoursite.com/page-2`}
-                className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface-secondary)] px-3 py-2 font-mono text-xs text-[var(--text-primary)] focus:border-[#7047F5] focus:outline-none"
-              />
-            </div>
-          ) : (
-            <div className="space-y-3">
-              <div>
-                <label className="mb-1 block text-xs font-medium text-[var(--text-primary)]">
-                  Page Name
-                </label>
-                <input
-                  required
-                  type="text"
-                  value={singleName}
-                  onChange={(e) => setSingleName(e.target.value)}
-                  placeholder="Checkout Page"
-                  className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface-secondary)] px-3 py-2 text-xs text-[var(--text-primary)] focus:border-[#7047F5] focus:outline-none"
-                />
-              </div>
-              <div>
-                <label className="mb-1 block text-xs font-medium text-[var(--text-primary)]">
-                  URL
-                </label>
-                <input
-                  required
-                  type="url"
-                  value={singleUrl}
-                  onChange={(e) => setSingleUrl(e.target.value)}
-                  placeholder="https://yoursite.com/checkout"
-                  className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface-secondary)] px-3 py-2 text-xs text-[var(--text-primary)] focus:border-[#7047F5] focus:outline-none"
-                />
-              </div>
-            </div>
-          )}
-
-          <div>
-            <label className="mb-1 block text-xs font-medium text-[var(--text-primary)]">
-              Category
-            </label>
-            <select
-              value={category}
-              onChange={(e) => setCategory(e.target.value as TargetCategory)}
-              className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface-secondary)] px-3 py-2 text-xs text-[var(--text-primary)] focus:border-[#7047F5] focus:outline-none"
+          <div className="space-y-3">
+            <button
+              type="submit"
+              disabled={savingTarget}
+              className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl bg-[#7047F5] px-4 py-2.5 text-xs font-semibold text-white shadow-xs transition hover:bg-[#8B5CF6] disabled:opacity-50 cursor-pointer"
             >
-              {CATEGORY_OPTIONS.filter((opt) => opt.value !== "thank_you").map(
-                (opt) => (
-                  <option key={opt.value} value={opt.value}>
-                    {opt.label}
-                  </option>
-                )
-              )}
-            </select>
-          </div>
+              <Plus className="h-3.5 w-3.5" />
+              {savingTarget ? "Saving..." : "Save Landing Page(s)"}
+            </button>
 
-          <div className="grid grid-cols-1 gap-2 text-xs sm:grid-cols-2">
-            {[
-              {
-                label: "Button Errors",
-                checked: checkButtons,
-                onChange: setCheckButtons,
-              },
-              {
-                label: "Same Button Link",
-                checked: checkSameButtonLink,
-                onChange: setCheckSameButtonLink,
-              },
-              {
-                label: "Timers",
-                checked: checkTimers,
-                onChange: setCheckTimers,
-              },
-              {
-                label: "Payment Links",
-                checked: checkPaymentLinks,
-                onChange: setCheckPaymentLinks,
-              },
-            ].map((chk) => (
-              <label
-                key={chk.label}
-                className="flex items-center gap-2 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface-secondary)] px-2.5 py-2 text-[var(--text-primary)] cursor-pointer"
-              >
-                <input
-                  type="checkbox"
-                  checked={chk.checked}
-                  onChange={(e) => chk.onChange(e.target.checked)}
-                />
-                <span>{chk.label}</span>
-              </label>
-            ))}
-          </div>
-
-          <button
-            type="submit"
-            disabled={savingTarget}
-            className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl bg-[#7047F5] px-4 py-2.5 text-xs font-semibold text-white shadow-xs transition hover:bg-[#8B5CF6] disabled:opacity-50 cursor-pointer"
-          >
-            <Plus className="h-3.5 w-3.5" />
-            {savingTarget ? "Saving..." : "Save to Automation"}
-          </button>
-
-          {/* Collapsible CSV Import & Advanced Rules */}
-          <div className="border-t border-[var(--border-subtle)] pt-3">
+            {/* Collapsible CSV Import & Advanced Rules */}
+            <div className="border-t border-[var(--border-subtle)] pt-3">
             <button
               type="button"
               onClick={() => setShowAdvanced(!showAdvanced)}
@@ -820,104 +731,107 @@ export function WebsitesSection({
                 </div>
               </div>
             )}
+            </div>
           </div>
         </form>
 
-          {/* Input Section 2: Thank-You Pages (WhatsApp Button Link Check) */}
+          {/* Section 2: Thank-You Pages (WhatsApp Button Link Check) */}
           <form
             onSubmit={handleAddThankYouTargets}
-            className="min-w-0 space-y-4 rounded-2xl border border-[#10B981]/30 bg-[var(--bg-surface)] p-4 shadow-2xs sm:p-5"
+            className="flex min-w-0 flex-col justify-between space-y-4 rounded-2xl border border-[#10B981]/30 bg-[var(--bg-surface)] p-4 shadow-2xs sm:p-5"
           >
-            <div className="flex flex-wrap items-start justify-between gap-2.5">
-              <div className="min-w-0">
-                <div className="flex items-center gap-1.5">
-                  <MessageCircle className="h-4 w-4 shrink-0 text-[#10B981]" />
-                  <h2 className="text-base font-bold text-[var(--text-primary)]">
-                    2. Thank-You Pages (WhatsApp)
-                  </h2>
+            <div className="space-y-4">
+              <div className="flex flex-wrap items-start justify-between gap-2.5">
+                <div className="min-w-0">
+                  <div className="flex items-center gap-1.5">
+                    <MessageCircle className="h-4 w-4 shrink-0 text-[#10B981]" />
+                    <h2 className="text-base font-bold text-[var(--text-primary)]">
+                      2. Thank-You Pages
+                    </h2>
+                  </div>
+                  <p className="mt-0.5 text-xs text-[var(--text-secondary)]">
+                    Checks page loading, speed, and verifies every button on
+                    each page contains a WhatsApp link.
+                  </p>
                 </div>
-                <p className="mt-0.5 text-xs text-[var(--text-secondary)]">
-                  Verifies every button on each Thank-You page contains a
-                  WhatsApp link; sends mail error if not.
-                </p>
+                <div className="inline-flex shrink-0 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface-secondary)] p-0.5 text-xs font-medium">
+                  <button
+                    type="button"
+                    onClick={() => setTyMode("bulk")}
+                    className={`rounded-md px-2.5 py-1 cursor-pointer ${
+                      tyMode === "bulk"
+                        ? "bg-[#10B981] text-white"
+                        : "text-[var(--text-secondary)]"
+                    }`}
+                  >
+                    Multiple
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setTyMode("single")}
+                    className={`rounded-md px-2.5 py-1 cursor-pointer ${
+                      tyMode === "single"
+                        ? "bg-[#10B981] text-white"
+                        : "text-[var(--text-secondary)]"
+                    }`}
+                  >
+                    Single
+                  </button>
+                </div>
               </div>
-              <div className="inline-flex shrink-0 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface-secondary)] p-0.5 text-xs font-medium">
-                <button
-                  type="button"
-                  onClick={() => setTyMode("bulk")}
-                  className={`rounded-md px-2.5 py-1 cursor-pointer ${
-                    tyMode === "bulk"
-                      ? "bg-[#10B981] text-white"
-                      : "text-[var(--text-secondary)]"
-                  }`}
-                >
-                  Multiple
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setTyMode("single")}
-                  className={`rounded-md px-2.5 py-1 cursor-pointer ${
-                    tyMode === "single"
-                      ? "bg-[#10B981] text-white"
-                      : "text-[var(--text-secondary)]"
-                  }`}
-                >
-                  Single
-                </button>
-              </div>
-            </div>
 
-            {tyMode === "bulk" ? (
-              <div>
-                <div className="mb-1 flex items-center justify-between text-xs">
-                  <label className="font-medium text-[var(--text-primary)]">
-                    Paste Thank-You URLs (one per line)
-                  </label>
-                  <span className="font-medium text-[#10B981]">
-                    {parsedThankYouPreview.valid.length} valid
-                    {parsedThankYouPreview.invalid.length > 0 &&
-                      ` • ${parsedThankYouPreview.invalid.length} invalid`}
-                  </span>
-                </div>
-                <textarea
-                  required
-                  rows={4}
-                  value={tyBulkLinks}
-                  onChange={(e) => setTyBulkLinks(e.target.value)}
-                  placeholder={`https://yoursite.com/thank-you/\nhttps://yoursite.com/thank-you-fb/`}
-                  className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface-secondary)] px-3 py-2 font-mono text-xs text-[var(--text-primary)] focus:border-[#10B981] focus:outline-none"
-                />
-              </div>
-            ) : (
-              <div className="space-y-3">
+              {tyMode === "bulk" ? (
                 <div>
-                  <label className="mb-1 block text-xs font-medium text-[var(--text-primary)]">
-                    Thank-You Page Name
-                  </label>
-                  <input
+                  <div className="mb-1 flex items-center justify-between text-xs">
+                    <label className="font-medium text-[var(--text-primary)]">
+                      Paste Thank-You URLs (one per line)
+                    </label>
+                    <span className="font-medium text-[#10B981]">
+                      {parsedThankYouPreview.valid.length} valid
+                      {parsedThankYouPreview.invalid.length > 0 &&
+                        ` • ${parsedThankYouPreview.invalid.length} invalid`}
+                    </span>
+                  </div>
+                  <textarea
                     required
-                    type="text"
-                    value={tySingleName}
-                    onChange={(e) => setTySingleName(e.target.value)}
-                    placeholder="Workshop Thank You Page"
-                    className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface-secondary)] px-3 py-2 text-xs text-[var(--text-primary)] focus:border-[#10B981] focus:outline-none"
+                    rows={5}
+                    value={tyBulkLinks}
+                    onChange={(e) => setTyBulkLinks(e.target.value)}
+                    placeholder={`https://yoursite.com/thank-you/\nhttps://yoursite.com/thank-you-fb/`}
+                    className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface-secondary)] px-3 py-2 font-mono text-xs text-[var(--text-primary)] focus:border-[#10B981] focus:outline-none"
                   />
                 </div>
-                <div>
-                  <label className="mb-1 block text-xs font-medium text-[var(--text-primary)]">
-                    Thank-You URL
-                  </label>
-                  <input
-                    required
-                    type="url"
-                    value={tySingleUrl}
-                    onChange={(e) => setTySingleUrl(e.target.value)}
-                    placeholder="https://yoursite.com/thank-you/"
-                    className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface-secondary)] px-3 py-2 text-xs text-[var(--text-primary)] focus:border-[#10B981] focus:outline-none"
-                  />
+              ) : (
+                <div className="space-y-3">
+                  <div>
+                    <label className="mb-1 block text-xs font-medium text-[var(--text-primary)]">
+                      Thank-You Page Name
+                    </label>
+                    <input
+                      required
+                      type="text"
+                      value={tySingleName}
+                      onChange={(e) => setTySingleName(e.target.value)}
+                      placeholder="Workshop Thank You Page"
+                      className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface-secondary)] px-3 py-2 text-xs text-[var(--text-primary)] focus:border-[#10B981] focus:outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-xs font-medium text-[var(--text-primary)]">
+                      Thank-You URL
+                    </label>
+                    <input
+                      required
+                      type="url"
+                      value={tySingleUrl}
+                      onChange={(e) => setTySingleUrl(e.target.value)}
+                      placeholder="https://yoursite.com/thank-you/"
+                      className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface-secondary)] px-3 py-2 text-xs text-[var(--text-primary)] focus:border-[#10B981] focus:outline-none"
+                    />
+                  </div>
                 </div>
-              </div>
-            )}
+              )}
+            </div>
 
             <button
               type="submit"
@@ -925,49 +839,60 @@ export function WebsitesSection({
               className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl bg-[#10B981] px-4 py-2.5 text-xs font-semibold text-white shadow-xs transition hover:bg-[#059669] disabled:opacity-50 cursor-pointer"
             >
               <MessageCircle className="h-3.5 w-3.5" />
-              {savingThankYou ? "Saving..." : "Save Thank-You URL(s)"}
+              {savingThankYou ? "Saving..." : "Save Thank-You Page(s)"}
             </button>
           </form>
         </div>
 
-        {/* Right: Managed URLs Directory */}
-        <div className="min-w-0 space-y-4 xl:col-span-8">
+        {/* Bottom: Full-Width Monitored URLs Directory (Runs Both Landing & Thank-You Together) */}
+        <div className="min-w-0 space-y-4">
           <div className="min-w-0 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4 shadow-2xs sm:p-5">
-            {/* Section Tabs */}
-            <div className="mb-4 flex flex-wrap items-center gap-1.5 border-b border-[var(--border-subtle)] pb-3 text-xs">
+            {/* Section Tabs + Run Both */}
+            <div className="mb-4 flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border-subtle)] pb-3 text-xs">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setSectionTab("all")}
+                  className={`rounded-lg px-3 py-1.5 font-semibold transition cursor-pointer ${
+                    sectionTab === "all"
+                      ? "bg-[#7047F5] text-white"
+                      : "bg-[var(--bg-surface-secondary)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                  }`}
+                >
+                  All URLs ({targets.length})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSectionTab("landing_payment")}
+                  className={`rounded-lg px-3 py-1.5 font-semibold transition cursor-pointer ${
+                    sectionTab === "landing_payment"
+                      ? "bg-[#7047F5] text-white"
+                      : "bg-[var(--bg-surface-secondary)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                  }`}
+                >
+                  1. Landing Pages ({landingPaymentCount})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSectionTab("thank_you")}
+                  className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 font-semibold transition cursor-pointer ${
+                    sectionTab === "thank_you"
+                      ? "bg-[#10B981] text-white"
+                      : "bg-[var(--bg-surface-secondary)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                  }`}
+                >
+                  <MessageCircle className="h-3.5 w-3.5" />
+                  2. Thank-You Pages ({thankYouCount})
+                </button>
+              </div>
               <button
                 type="button"
-                onClick={() => setSectionTab("all")}
-                className={`rounded-lg px-3 py-1.5 font-semibold transition cursor-pointer ${
-                  sectionTab === "all"
-                    ? "bg-[#7047F5] text-white"
-                    : "bg-[var(--bg-surface-secondary)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-                }`}
+                disabled={crawling || targets.length === 0}
+                onClick={() => onRunCrawl()}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-[#7047F5] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#8B5CF6] disabled:opacity-50 cursor-pointer"
               >
-                All URLs ({targets.length})
-              </button>
-              <button
-                type="button"
-                onClick={() => setSectionTab("landing_payment")}
-                className={`rounded-lg px-3 py-1.5 font-semibold transition cursor-pointer ${
-                  sectionTab === "landing_payment"
-                    ? "bg-[#7047F5] text-white"
-                    : "bg-[var(--bg-surface-secondary)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-                }`}
-              >
-                1. Landing &amp; Payment ({landingPaymentCount})
-              </button>
-              <button
-                type="button"
-                onClick={() => setSectionTab("thank_you")}
-                className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 font-semibold transition cursor-pointer ${
-                  sectionTab === "thank_you"
-                    ? "bg-[#10B981] text-white"
-                    : "bg-[var(--bg-surface-secondary)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-                }`}
-              >
-                <MessageCircle className="h-3.5 w-3.5" />
-                2. Thank-You WhatsApp ({thankYouCount})
+                <Play className="h-3.5 w-3.5" />
+                {crawling ? "Crawling Both..." : "Run Crawler (Both Types)"}
               </button>
             </div>
 
@@ -978,8 +903,8 @@ export function WebsitesSection({
                   Monitored Websites &amp; URLs ({filteredTargets.length})
                 </h2>
                 <p className="text-xs text-[var(--text-secondary)]">
-                  Select multiple URLs for bulk testing, categorization, or
-                  pause/resume.
+                  Crawler automatically checks both Landing Pages (payment link
+                  match) and Thank-You Pages (WhatsApp link check) in every run.
                 </p>
               </div>
 
@@ -996,20 +921,6 @@ export function WebsitesSection({
                 </div>
                 <div className="grid grid-cols-2 gap-2 sm:contents">
                   <select
-                    value={categoryFilter}
-                    onChange={(e) =>
-                      setCategoryFilter(e.target.value as TargetCategory | "all")
-                    }
-                    className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface-secondary)] px-2.5 py-1.5 text-xs text-[var(--text-primary)] sm:w-auto"
-                  >
-                    <option value="all">All Categories</option>
-                    {CATEGORY_OPTIONS.map((c) => (
-                      <option key={c.value} value={c.value}>
-                        {c.label}
-                      </option>
-                    ))}
-                  </select>
-                  <select
                     value={statusFilter}
                     onChange={(e) =>
                       setStatusFilter(
@@ -1023,25 +934,25 @@ export function WebsitesSection({
                     <option value="paused">Paused</option>
                     <option value="failing">Failing</option>
                   </select>
+                  <select
+                    value={sortBy}
+                    onChange={(e) =>
+                      setSortBy(
+                        e.target.value as
+                          | "newest"
+                          | "name"
+                          | "response_ms"
+                          | "issues"
+                      )
+                    }
+                    className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface-secondary)] px-2.5 py-1.5 text-xs text-[var(--text-primary)] sm:w-auto"
+                  >
+                    <option value="newest">Newest</option>
+                    <option value="name">Name A–Z</option>
+                    <option value="response_ms">Slowest First</option>
+                    <option value="issues">Most Issues</option>
+                  </select>
                 </div>
-                <select
-                  value={sortBy}
-                  onChange={(e) =>
-                    setSortBy(
-                      e.target.value as
-                        | "newest"
-                        | "name"
-                        | "response_ms"
-                        | "issues"
-                    )
-                  }
-                  className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface-secondary)] px-2.5 py-1.5 text-xs text-[var(--text-primary)] sm:w-auto"
-                >
-                  <option value="newest">Newest</option>
-                  <option value="name">Name A–Z</option>
-                  <option value="response_ms">Slowest First</option>
-                  <option value="issues">Most Issues</option>
-                </select>
               </div>
             </div>
 
@@ -1083,7 +994,7 @@ export function WebsitesSection({
                     }
                     className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 py-1 text-[var(--text-primary)]"
                   >
-                    {CATEGORY_OPTIONS.map((c) => (
+                    {CATEGORY_OPTIONS_TWO.map((c) => (
                       <option key={c.value} value={c.value}>
                         {c.label}
                       </option>
@@ -1160,7 +1071,7 @@ export function WebsitesSection({
                     }
                     className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 py-1.5 text-[var(--text-primary)]"
                   >
-                    {CATEGORY_OPTIONS.map((c) => (
+                    {CATEGORY_OPTIONS_TWO.map((c) => (
                       <option key={c.value} value={c.value}>
                         {c.label}
                       </option>
@@ -1567,6 +1478,5 @@ export function WebsitesSection({
           </div>
         </div>
       </div>
-    </div>
   );
 }
