@@ -5,7 +5,10 @@ import type { CreateTargetInput } from "@/types/crawler";
 export async function GET() {
   try {
     const targets = await listTargets(false);
-    return NextResponse.json({ targets });
+    return NextResponse.json(
+      { targets },
+      { headers: { "Cache-Control": "no-store" } }
+    );
   } catch (err) {
     const message =
       err instanceof Error ? err.message : "Failed to load targets";

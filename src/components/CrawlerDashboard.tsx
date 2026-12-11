@@ -113,9 +113,11 @@ export function CrawlerDashboard({
 
   const refreshData = async (runId?: number) => {
     const [targetsRes, runsRes, listsRes] = await Promise.all([
-      fetch("/api/targets"),
-      fetch(runId ? `/api/runs?runId=${runId}` : "/api/runs"),
-      fetch("/api/lists"),
+      fetch("/api/targets", { cache: "no-store" }),
+      fetch(runId ? `/api/runs?runId=${runId}` : "/api/runs", {
+        cache: "no-store",
+      }),
+      fetch("/api/lists", { cache: "no-store" }),
     ]);
     if (targetsRes.ok) {
       const tData = await targetsRes.json();

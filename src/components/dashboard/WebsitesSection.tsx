@@ -113,6 +113,9 @@ export function WebsitesSection({
   const [savingThankYou, setSavingThankYou] = useState(false);
 
   // Table Controls & Bulk Selection
+  const [sectionTab, setSectionTab] = useState<
+    "all" | "landing_payment" | "thank_you"
+  >("all");
   const [search, setSearch] = useState("");
   const [categoryFilter, setCategoryFilter] = useState<TargetCategory | "all">(
     "all"
@@ -129,6 +132,21 @@ export function WebsitesSection({
 
   // Edit Target
   const [editingTarget, setEditingTarget] = useState<CrawlTarget | null>(null);
+
+  const validSelectedIds = useMemo(() => {
+    const existing = new Set(targets.map((t) => t.id));
+    return selectedIds.filter((id) => existing.has(id));
+  }, [selectedIds, targets]);
+
+  const { landingPaymentCount, thankYouCount } = useMemo(() => {
+    let lp = 0;
+    let ty = 0;
+    for (const t of targets) {
+      if (t.category === "thank_you") ty++;
+      else lp++;
+    }
+    return { landingPaymentCount: lp, thankYouCount: ty };
+  }, [targets]);
 
   const latestByTargetId = useMemo(() => {
     const map = new Map<number, CrawlResultRecord>();
@@ -150,6 +168,12 @@ export function WebsitesSection({
   const filteredTargets = useMemo(() => {
     const q = search.trim().toLowerCase();
     const list = targets.filter((t) => {
+      if (sectionTab === "thank_you" && t.category !== "thank_you") {
+        return false;
+      }
+      if (sectionTab === "landing_payment" && t.category === "thank_you") {
+        return false;
+      }
       if (categoryFilter !== "all" && t.category !== categoryFilter) {
         return false;
       }
@@ -187,6 +211,7 @@ export function WebsitesSection({
     });
   }, [
     targets,
+    sectionTab,
     search,
     categoryFilter,
     statusFilter,
@@ -196,7 +221,7 @@ export function WebsitesSection({
 
   const allVisibleSelected =
     filteredTargets.length > 0 &&
-    filteredTargets.every((t) => selectedIds.includes(t.id));
+    filteredTargets.every((t) => validSelectedIds.includes(t.id));
 
   const toggleSelectAll = () => {
     if (allVisibleSelected) {
@@ -439,23 +464,24 @@ export function WebsitesSection({
     action: "pause" | "resume" | "delete" | "assign_category",
     cat?: TargetCategory
   ) => {
-    if (selectedIds.length === 0) return;
+    if (validSelectedIds.length === 0) return;
     setBulkBusy(true);
     try {
+      const count = validSelectedIds.length;
       const res = await fetch("/api/targets/bulk", {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          ids: selectedIds,
+          ids: validSelectedIds,
           action,
           category: cat,
         }),
       });
       if (!res.ok) throw new Error("Bulk action failed");
-      if (action === "delete") setSelectedIds([]);
+      setSelectedIds([]);
       onBanner({
         type: "success",
-        text: `Updated ${selectedIds.length} selected URL(s).`,
+        text: `Updated ${count} selected URL(s).`,
       });
       await onRefresh();
     } catch (err) {
@@ -610,11 +636,13 @@ export function WebsitesSection({
               onChange={(e) => setCategory(e.target.value as TargetCategory)}
               className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface-secondary)] px-3 py-2 text-xs text-[var(--text-primary)] focus:border-[#7047F5] focus:outline-none"
             >
-              {CATEGORY_OPTIONS.map((opt) => (
-                <option key={opt.value} value={opt.value}>
-                  {opt.label}
-                </option>
-              ))}
+              {CATEGORY_OPTIONS.filter((opt) => opt.value !== "thank_you").map(
+                (opt) => (
+                  <option key={opt.value} value={opt.value}>
+                    {opt.label}
+                  </option>
+                )
+              )}
             </select>
           </div>
 
@@ -905,6 +933,44 @@ export function WebsitesSection({
         {/* Right: Managed URLs Directory */}
         <div className="min-w-0 space-y-4 xl:col-span-8">
           <div className="min-w-0 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4 shadow-2xs sm:p-5">
+            {/* Section Tabs */}
+            <div className="mb-4 flex flex-wrap items-center gap-1.5 border-b border-[var(--border-subtle)] pb-3 text-xs">
+              <button
+                type="button"
+                onClick={() => setSectionTab("all")}
+                className={`rounded-lg px-3 py-1.5 font-semibold transition cursor-pointer ${
+                  sectionTab === "all"
+                    ? "bg-[#7047F5] text-white"
+                    : "bg-[var(--bg-surface-secondary)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                }`}
+              >
+                All URLs ({targets.length})
+              </button>
+              <button
+                type="button"
+                onClick={() => setSectionTab("landing_payment")}
+                className={`rounded-lg px-3 py-1.5 font-semibold transition cursor-pointer ${
+                  sectionTab === "landing_payment"
+                    ? "bg-[#7047F5] text-white"
+                    : "bg-[var(--bg-surface-secondary)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                }`}
+              >
+                1. Landing &amp; Payment ({landingPaymentCount})
+              </button>
+              <button
+                type="button"
+                onClick={() => setSectionTab("thank_you")}
+                className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 font-semibold transition cursor-pointer ${
+                  sectionTab === "thank_you"
+                    ? "bg-[#10B981] text-white"
+                    : "bg-[var(--bg-surface-secondary)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                }`}
+              >
+                <MessageCircle className="h-3.5 w-3.5" />
+                2. Thank-You WhatsApp ({thankYouCount})
+              </button>
+            </div>
+
             {/* Search / Filter / Sort Bar */}
             <div className="flex flex-col gap-3 border-b border-[var(--border-subtle)] pb-4 lg:flex-row lg:items-center lg:justify-between">
               <div className="min-w-0">
@@ -980,16 +1046,16 @@ export function WebsitesSection({
             </div>
 
             {/* Bulk Action Bar */}
-            {selectedIds.length > 0 && (
+            {validSelectedIds.length > 0 && (
               <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#7047F5]/40 bg-[#7047F5]/10 px-3.5 py-2.5 text-xs">
                 <span className="font-semibold text-[var(--text-primary)]">
-                  {selectedIds.length} URL(s) selected
+                  {validSelectedIds.length} URL(s) selected
                 </span>
                 <div className="flex flex-wrap items-center gap-1.5">
                   <button
                     type="button"
                     disabled={crawling}
-                    onClick={() => onRunCrawl(undefined, selectedIds)}
+                    onClick={() => onRunCrawl(undefined, validSelectedIds)}
                     className="inline-flex items-center gap-1 rounded-lg bg-[#7047F5] px-2.5 py-1 font-semibold text-white hover:bg-[#8B5CF6] cursor-pointer"
                   >
                     <Play className="h-3 w-3" /> Test Selected
@@ -1123,7 +1189,7 @@ export function WebsitesSection({
                     />
                     Select all ({filteredTargets.length})
                   </span>
-                  <span>{selectedIds.length} selected</span>
+                  <span>{validSelectedIds.length} selected</span>
                 </label>
               )}
 
@@ -1144,7 +1210,7 @@ export function WebsitesSection({
                         <div className="flex min-w-0 items-start gap-2.5">
                           <input
                             type="checkbox"
-                            checked={selectedIds.includes(t.id)}
+                            checked={validSelectedIds.includes(t.id)}
                             onChange={() => toggleSelectOne(t.id)}
                             aria-label={`Select ${t.name}`}
                             className="mt-0.5 shrink-0"
@@ -1306,7 +1372,7 @@ export function WebsitesSection({
                           <td className="py-3 pr-2 align-top">
                             <input
                               type="checkbox"
-                              checked={selectedIds.includes(t.id)}
+                              checked={validSelectedIds.includes(t.id)}
                               onChange={() => toggleSelectOne(t.id)}
                               aria-label={`Select ${t.name}`}
                             />
