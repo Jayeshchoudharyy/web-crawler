@@ -6,6 +6,7 @@ import {
   CheckCircle2,
   ExternalLink,
   Gauge,
+  KeyRound,
   Loader2,
   Monitor,
   Smartphone,
@@ -149,6 +150,11 @@ export function PageInsightsSection({
   const defaultUrl = initialUrl || targets[0]?.url || "";
   const [urlInput, setUrlInput] = useState(defaultUrl);
   const [strategy, setStrategy] = useState<"mobile" | "desktop">("mobile");
+  const [apiKeyInput, setApiKeyInput] = useState(() => {
+    if (typeof window === "undefined") return "";
+    return localStorage.getItem("webqa_psi_api_key") || "";
+  });
+  const [showKeyBox, setShowKeyBox] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [cache, setCache] = useState<Record<string, PageSpeedReport>>({});
@@ -180,7 +186,11 @@ export function PageInsightsSection({
       const res = await fetch("/api/pagespeed", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ url: trimmed, strategy: targetStrategy }),
+        body: JSON.stringify({
+          url: trimmed,
+          strategy: targetStrategy,
+          apiKey: apiKeyInput.trim() || undefined,
+        }),
       });
       const data = await res.json();
       if (!res.ok) {
@@ -319,10 +329,22 @@ export function PageInsightsSection({
 
         {urlInput.trim() && (
           <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 text-[11px] text-[var(--text-secondary)]">
-            <span>
-              Tip: Switching between <strong>Mobile</strong> and{" "}
-              <strong>Desktop</strong> keeps cached results per device.
-            </span>
+            <div className="flex flex-wrap items-center gap-3">
+              <span>
+                Switching between <strong>Mobile</strong> and{" "}
+                <strong>Desktop</strong> keeps cached results per device.
+              </span>
+              <button
+                type="button"
+                onClick={() => setShowKeyBox(!showKeyBox)}
+                className="inline-flex items-center gap-1 font-semibold text-[#7047F5] hover:underline cursor-pointer"
+              >
+                <KeyRound className="h-3 w-3" />
+                {apiKeyInput
+                  ? "Google API Key Saved"
+                  : "Optional Google API Key"}
+              </button>
+            </div>
             <a
               href={`https://pagespeed.web.dev/analysis?url=${encodeURIComponent(
                 urlInput.trim()
@@ -333,6 +355,33 @@ export function PageInsightsSection({
             >
               Open in Google PageSpeed Web <ExternalLink className="h-3 w-3" />
             </a>
+          </div>
+        )}
+
+        {showKeyBox && (
+          <div className="mt-3 flex flex-wrap items-center gap-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-3 text-xs">
+            <input
+              type="password"
+              value={apiKeyInput}
+              onChange={(e) => {
+                setApiKeyInput(e.target.value);
+                localStorage.setItem("webqa_psi_api_key", e.target.value);
+              }}
+              placeholder="Paste free Google PageSpeed API Key (optional — for Lighthouse screenshots & CrUX)"
+              className="min-w-0 flex-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface-secondary)] px-3 py-1.5 text-xs text-[var(--text-primary)]"
+            />
+            {apiKeyInput && (
+              <button
+                type="button"
+                onClick={() => {
+                  setApiKeyInput("");
+                  localStorage.removeItem("webqa_psi_api_key");
+                }}
+                className="rounded-lg border border-[#EF4444]/30 px-2.5 py-1.5 text-[11px] font-semibold text-[#EF4444] cursor-pointer"
+              >
+                Clear Key
+              </button>
+            )}
           </div>
         )}
       </div>
@@ -448,6 +497,58 @@ export function PageInsightsSection({
                           : "max-h-60 w-full max-w-md"
                       }`}
                     />
+                  </div>
+                ) : report.pageSpecs ? (
+                  <div className="w-full max-w-md rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface-secondary)] p-4 text-xs">
+                    <div className="flex items-center justify-between border-b border-[var(--border-subtle)] pb-2">
+                      <span className="font-bold text-[var(--text-primary)]">
+                        Live Page Diagnostics Snapshot
+                      </span>
+                      <span className="rounded-full bg-[#7047F5]/15 px-2 py-0.5 text-[10px] font-semibold text-[#7047F5]">
+                        Built-In Engine
+                      </span>
+                    </div>
+                    <div className="mt-2.5 grid grid-cols-2 gap-2 text-[11px]">
+                      <div className="rounded-lg bg-[var(--bg-surface)] p-2">
+                        <span className="text-[var(--text-secondary)]">
+                          HTTP Status
+                        </span>
+                        <p className="font-mono font-bold text-[#10B981]">
+                          {report.pageSpecs.httpStatus}
+                        </p>
+                      </div>
+                      <div className="rounded-lg bg-[var(--bg-surface)] p-2">
+                        <span className="text-[var(--text-secondary)]">
+                          HTML Size
+                        </span>
+                        <p className="font-mono font-bold text-[var(--text-primary)]">
+                          {report.pageSpecs.htmlSizeKb} KB
+                        </p>
+                      </div>
+                      <div className="rounded-lg bg-[var(--bg-surface)] p-2">
+                        <span className="text-[var(--text-secondary)]">
+                          DOM Nodes
+                        </span>
+                        <p className="font-mono font-bold text-[var(--text-primary)]">
+                          {report.pageSpecs.domNodes.toLocaleString()}
+                        </p>
+                      </div>
+                      <div className="rounded-lg bg-[var(--bg-surface)] p-2">
+                        <span className="text-[var(--text-secondary)]">
+                          Assets (JS/CSS/Img)
+                        </span>
+                        <p className="font-mono font-bold text-[var(--text-primary)]">
+                          {report.pageSpecs.scriptsCount} /{" "}
+                          {report.pageSpecs.stylesheetsCount} /{" "}
+                          {report.pageSpecs.imagesCount}
+                        </p>
+                      </div>
+                    </div>
+                    {report.sourceNote && (
+                      <p className="mt-2.5 text-[11px] text-[var(--text-secondary)]">
+                        {report.sourceNote}
+                      </p>
+                    )}
                   </div>
                 ) : (
                   <div className="rounded-xl border border-dashed border-[var(--border-subtle)] px-8 py-12 text-xs text-[var(--text-secondary)]">
