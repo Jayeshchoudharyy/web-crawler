@@ -16,6 +16,7 @@ import {
   PanelLeftOpen,
   SearchCheck,
   Settings,
+  Sparkles,
   X,
 } from "lucide-react";
 import type {
@@ -34,6 +35,7 @@ import {
   PaymentMonitoringSection,
 } from "./dashboard/LinksAndPaymentsSection";
 import { OverviewSection } from "./dashboard/OverviewSection";
+import { PageInsightsSection } from "./dashboard/PageInsightsSection";
 import { PerformanceSection } from "./dashboard/PerformanceSection";
 import { ResultsSection } from "./dashboard/ResultsSection";
 import { SeoSection } from "./dashboard/SeoSection";
@@ -74,6 +76,9 @@ export function CrawlerDashboard({
   telegramConfigured,
 }: CrawlerDashboardProps) {
   const [activeSection, setActiveSection] = useState<NavSection>("overview");
+  const [insightsInitialUrl, setInsightsInitialUrl] = useState<string | null>(
+    null
+  );
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [notificationsOpen, setNotificationsOpen] = useState(false);
@@ -257,6 +262,7 @@ export function CrawlerDashboard({
       badge: failedCount > 0 ? failedCount : undefined,
       badgeTone: "bg-[#EF4444]/15 text-[#EF4444]",
     },
+    { id: "insights", label: "Page Insights", icon: Sparkles },
     { id: "performance", label: "Performance Analytics", icon: Gauge },
     { id: "seo", label: "SEO Monitoring", icon: SearchCheck },
     { id: "links", label: "Link Monitoring", icon: Link2 },
@@ -578,6 +584,18 @@ export function CrawlerDashboard({
             onSelectRun={(id) => refreshData(id)}
             onRetestTarget={(id) => handleRunCrawl(id)}
             onOpenReports={() => setActiveSection("reports")}
+            onOpenPageInsights={(url) => {
+              setInsightsInitialUrl(url);
+              setActiveSection("insights");
+            }}
+          />
+        )}
+
+        {activeSection === "insights" && (
+          <PageInsightsSection
+            key={insightsInitialUrl || "default"}
+            targets={targets}
+            initialUrl={insightsInitialUrl}
           />
         )}
 

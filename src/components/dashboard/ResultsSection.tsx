@@ -11,6 +11,7 @@ import {
   Play,
   Search,
   ShieldAlert,
+  Sparkles,
   Timer,
   XCircle,
 } from "lucide-react";
@@ -27,6 +28,7 @@ interface ResultsSectionProps {
   onSelectRun: (runId: number) => void;
   onRetestTarget: (targetId: number) => Promise<void>;
   onOpenReports?: () => void;
+  onOpenPageInsights?: (url: string) => void;
 }
 
 export function ResultsSection({
@@ -38,6 +40,7 @@ export function ResultsSection({
   onSelectRun,
   onRetestTarget,
   onOpenReports,
+  onOpenPageInsights,
 }: ResultsSectionProps) {
   const [filter, setFilter] = useState<"all" | "fail" | "pass" | "warning">(
     "all"
@@ -252,15 +255,27 @@ export function ResultsSection({
                     </a>
                   </div>
 
-                  <button
-                    type="button"
-                    disabled={crawlingTargetId === r.target_id}
-                    onClick={() => onRetestTarget(r.target_id)}
-                    className="inline-flex shrink-0 items-center gap-1.5 self-start rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 py-1.5 text-xs font-semibold text-[var(--text-primary)] transition hover:border-[#7047F5]/60 cursor-pointer"
-                  >
-                    <Play className="h-3 w-3 text-[#7047F5]" />
-                    {crawlingTargetId === r.target_id ? "Testing..." : "Re-test"}
-                  </button>
+                  <div className="flex flex-wrap items-center gap-1.5 self-start">
+                    {onOpenPageInsights && (
+                      <button
+                        type="button"
+                        onClick={() => onOpenPageInsights(r.url)}
+                        className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 py-1.5 text-xs font-semibold text-[var(--text-primary)] transition hover:border-[#7047F5]/60 cursor-pointer"
+                      >
+                        <Sparkles className="h-3 w-3 text-[#7047F5]" />
+                        Page Insights
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      disabled={crawlingTargetId === r.target_id}
+                      onClick={() => onRetestTarget(r.target_id)}
+                      className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 py-1.5 text-xs font-semibold text-[var(--text-primary)] transition hover:border-[#7047F5]/60 cursor-pointer"
+                    >
+                      <Play className="h-3 w-3 text-[#7047F5]" />
+                      {crawlingTargetId === r.target_id ? "Testing..." : "Re-test"}
+                    </button>
+                  </div>
                 </div>
 
                 {/* Speed bar vs threshold */}

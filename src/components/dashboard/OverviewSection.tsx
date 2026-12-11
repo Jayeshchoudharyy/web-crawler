@@ -11,6 +11,7 @@ import {
   Play,
   RefreshCw,
   ShieldCheck,
+  Sparkles,
   TrendingUp,
 } from "lucide-react";
 import type {
@@ -271,6 +272,14 @@ export function OverviewSection({
           </div>
 
           <div className="flex flex-wrap items-center gap-2.5">
+            <button
+              type="button"
+              onClick={() => onNavigate("insights")}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3.5 py-2 text-xs font-semibold text-[var(--text-primary)] transition hover:border-[#7047F5]/50 cursor-pointer"
+            >
+              <Sparkles className="h-3.5 w-3.5 text-[#7047F5]" />
+              Page Insights
+            </button>
             <button
               type="button"
               onClick={() => onNavigate("reports")}
