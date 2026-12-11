@@ -490,8 +490,25 @@ async function auditButtons(
 
   if (isThankYouPage) {
     const allThankYouButtons = [...linkedButtons, ...unlinkedCtaButtons];
+    const expectedTyLink = target.expected_button_link?.trim()
+      ? (() => {
+          try {
+            return normalizeLinkForComparison(
+              target.expected_button_link.trim(),
+              baseUrl
+            );
+          } catch {
+            return target.expected_button_link.trim();
+          }
+        })()
+      : null;
+
     for (const btn of allThankYouButtons) {
-      if (isWhatsappLink(btn.link)) {
+      const hasWhatsapp = isWhatsappLink(btn.link);
+      const matchesOverride = expectedTyLink
+        ? btn.link === expectedTyLink
+        : true;
+      if (hasWhatsapp && matchesOverride) {
         whatsappButtonsCount++;
       } else {
         whatsappMismatchedButtons.push({ name: btn.name, link: btn.link });

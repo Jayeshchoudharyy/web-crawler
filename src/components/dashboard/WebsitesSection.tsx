@@ -2,16 +2,11 @@
 
 import { useMemo, useState } from "react";
 import {
-  ChevronDown,
-  ChevronRight,
-  Download,
-  FileUp,
   FolderArchive,
   MessageCircle,
   Pause,
   Pencil,
   Play,
-  Plus,
   Search,
   Trash2,
 } from "lucide-react";
@@ -21,6 +16,7 @@ import type {
   SavedLinkList,
   TargetCategory,
 } from "@/types/crawler";
+import { SectionUrlCard } from "./SectionUrlCard";
 import {
   CATEGORY_LABELS,
   formatShortDate,
@@ -30,41 +26,6 @@ const CATEGORY_OPTIONS_TWO: Array<{ value: TargetCategory; label: string }> = [
   { value: "landing", label: "Landing Page" },
   { value: "thank_you", label: "Thank-You Page" },
 ];
-
-function parseBulkLinkLines(raw: string) {
-  const lines = raw
-    .split(/\r?\n/)
-    .map((l) => l.trim())
-    .filter(Boolean);
-  const valid: Array<{ name: string; url: string }> = [];
-  const invalid: string[] = [];
-
-  for (const line of lines) {
-    let label = "";
-    let candidate = line;
-    if (line.includes("|")) {
-      const parts = line.split("|");
-      label = parts[0]?.trim() || "";
-      candidate = parts.slice(1).join("|").trim();
-    }
-    try {
-      const u = new URL(candidate);
-      if (u.protocol === "http:" || u.protocol === "https:") {
-        valid.push({
-          name:
-            label ||
-            `${u.hostname}${u.pathname === "/" ? "" : u.pathname.slice(0, 40)}`,
-          url: u.toString(),
-        });
-      } else {
-        invalid.push(line);
-      }
-    } catch {
-      invalid.push(line);
-    }
-  }
-  return { totalLines: lines.length, valid, invalid };
-}
 
 interface WebsitesSectionProps {
   targets: CrawlTarget[];
@@ -87,29 +48,7 @@ export function WebsitesSection({
   onRunCrawl,
   onBanner,
 }: WebsitesSectionProps) {
-  // Section 1: Landing Pages (Load, Speed & Payment Link Match)
-  const [addMode, setAddMode] = useState<"bulk" | "single">("bulk");
-  const [bulkLinks, setBulkLinks] = useState("");
-  const [singleName, setSingleName] = useState("");
-  const [singleUrl, setSingleUrl] = useState("");
-  const [expectedStatuses, setExpectedStatuses] = useState("200,201");
-  const [requiredText, setRequiredText] = useState("");
-  const [expectedButtonLink, setExpectedButtonLink] = useState("");
-  const [buttonSelector, setButtonSelector] = useState("");
-  const [timerSelector, setTimerSelector] = useState("");
-  const [paymentSelector, setPaymentSelector] = useState("");
-  const [saveFileName, setSaveFileName] = useState("");
-  const [savingTarget, setSavingTarget] = useState(false);
-  const [savingList, setSavingList] = useState(false);
-  const [showAdvanced, setShowAdvanced] = useState(false);
   const [showSavedLists, setShowSavedLists] = useState(false);
-
-  // Section 2: Thank-You Pages (Load, Speed & WhatsApp Button Link Check)
-  const [tyMode, setTyMode] = useState<"bulk" | "single">("bulk");
-  const [tyBulkLinks, setTyBulkLinks] = useState("");
-  const [tySingleName, setTySingleName] = useState("");
-  const [tySingleUrl, setTySingleUrl] = useState("");
-  const [savingThankYou, setSavingThankYou] = useState(false);
 
   // Table Controls & Bulk Selection
   const [sectionTab, setSectionTab] = useState<
@@ -134,14 +73,14 @@ export function WebsitesSection({
     return selectedIds.filter((id) => existing.has(id));
   }, [selectedIds, targets]);
 
-  const { landingPaymentCount, thankYouCount } = useMemo(() => {
-    let lp = 0;
-    let ty = 0;
+  const { landingTargets, thankYouTargets } = useMemo(() => {
+    const lp: CrawlTarget[] = [];
+    const ty: CrawlTarget[] = [];
     for (const t of targets) {
-      if (t.category === "thank_you") ty++;
-      else lp++;
+      if (t.category === "thank_you") ty.push(t);
+      else lp.push(t);
     }
-    return { landingPaymentCount: lp, thankYouCount: ty };
+    return { landingTargets: lp, thankYouTargets: ty };
   }, [targets]);
 
   const latestByTargetId = useMemo(() => {
@@ -151,15 +90,6 @@ export function WebsitesSection({
     }
     return map;
   }, [results]);
-
-  const parsedBulkPreview = useMemo(
-    () => parseBulkLinkLines(bulkLinks),
-    [bulkLinks]
-  );
-  const parsedThankYouPreview = useMemo(
-    () => parseBulkLinkLines(tyBulkLinks),
-    [tyBulkLinks]
-  );
 
   const filteredTargets = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -227,201 +157,6 @@ export function WebsitesSection({
     setSelectedIds((prev) =>
       prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]
     );
-  };
-
-  const submitSectionTargets = async (opts: {
-    sectionType: "landing" | "thank_you";
-    mode: "bulk" | "single";
-    rawLinks: string;
-    validCount: number;
-    singleNameVal: string;
-    singleUrlVal: string;
-  }) => {
-    const isThankYou = opts.sectionType === "thank_you";
-    const payload = {
-      category: (isThankYou ? "thank_you" : "landing") satisfies TargetCategory,
-      expected_statuses: isThankYou ? "200,201" : expectedStatuses,
-      check_buttons: true,
-      check_same_button_link: true,
-      check_timers: false,
-      check_payment_links: !isThankYou,
-      ...(isThankYou
-        ? {}
-        : {
-            expected_button_link: expectedButtonLink,
-            button_selector: buttonSelector,
-            timer_selector: timerSelector,
-            payment_selector: paymentSelector,
-            required_text: requiredText,
-          }),
-    };
-
-    if (opts.mode === "bulk") {
-      if (opts.validCount === 0) {
-        throw new Error("Please enter at least one valid http:// or https:// URL.");
-      }
-      const res = await fetch("/api/targets/bulk", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ rawLinks: opts.rawLinks, ...payload }),
-      });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || "Failed to save links");
-      onBanner({
-        type: "success",
-        text: `Saved ${data.insertedCount} ${
-          isThankYou ? "Thank-You" : "Landing Page"
-        } URL(s)!`,
-      });
-    } else {
-      const res = await fetch("/api/targets", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          name: opts.singleNameVal,
-          url: opts.singleUrlVal,
-          ...payload,
-        }),
-      });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || "Failed to save URL");
-      onBanner({
-        type: "success",
-        text: `Saved ${isThankYou ? "Thank-You" : "Landing Page"} URL!`,
-      });
-    }
-    await onRefresh();
-  };
-
-  const handleAddTargets = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setSavingTarget(true);
-    onBanner(null);
-    try {
-      await submitSectionTargets({
-        sectionType: "landing",
-        mode: addMode,
-        rawLinks: bulkLinks,
-        validCount: parsedBulkPreview.valid.length,
-        singleNameVal: singleName,
-        singleUrlVal: singleUrl,
-      });
-      if (addMode === "bulk") setBulkLinks("");
-      else {
-        setSingleName("");
-        setSingleUrl("");
-      }
-    } catch (err) {
-      onBanner({
-        type: "error",
-        text: err instanceof Error ? err.message : "Failed to save links",
-      });
-    } finally {
-      setSavingTarget(false);
-    }
-  };
-
-  const handleAddThankYouTargets = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setSavingThankYou(true);
-    onBanner(null);
-    try {
-      await submitSectionTargets({
-        sectionType: "thank_you",
-        mode: tyMode,
-        rawLinks: tyBulkLinks,
-        validCount: parsedThankYouPreview.valid.length,
-        singleNameVal: tySingleName,
-        singleUrlVal: tySingleUrl,
-      });
-      if (tyMode === "bulk") setTyBulkLinks("");
-      else {
-        setTySingleName("");
-        setTySingleUrl("");
-      }
-    } catch (err) {
-      onBanner({
-        type: "error",
-        text:
-          err instanceof Error ? err.message : "Failed to save Thank-You URLs",
-      });
-    } finally {
-      setSavingThankYou(false);
-    }
-  };
-
-  const handleImportFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    const text = await file.text();
-    const cleaned = text
-      .split(/\r?\n/)
-      .map((l) => l.trim())
-      .filter((l) => l && !l.toLowerCase().startsWith("name,url"))
-      .map((line) => {
-        if (line.includes(",") && !line.includes("|")) {
-          const [c1, c2] = line.split(",").map((s) => s.trim());
-          if (c2?.startsWith("http")) return `${c1} | ${c2}`;
-          if (c1?.startsWith("http")) return c1;
-        }
-        return line;
-      });
-    setBulkLinks(cleaned.join("\n"));
-    setAddMode("bulk");
-    setSaveFileName(file.name.replace(/\.(txt|csv|json)$/i, ""));
-    onBanner({
-      type: "success",
-      text: `Loaded ${cleaned.length} line(s) from ${file.name}. Click Save to add them.`,
-    });
-    e.target.value = "";
-  };
-
-  const downloadFile = (filename: string, content: string, mime: string) => {
-    const blob = new Blob([content], { type: mime });
-    const blobUrl = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = blobUrl;
-    a.download = filename;
-    a.click();
-    URL.revokeObjectURL(blobUrl);
-  };
-
-  const handleSaveArchive = async () => {
-    if (targets.length === 0) return;
-    setSavingList(true);
-    try {
-      const listName =
-        saveFileName.trim() || `Saved Links (${new Date().toLocaleDateString()})`;
-      const res = await fetch("/api/lists", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          name: listName,
-          description: `${targets.length} URL(s)`,
-          links: targets.map((t) => ({
-            name: t.name,
-            url: t.url,
-            category: t.category,
-            expected_statuses: t.expected_statuses,
-            check_buttons: t.check_buttons === 1,
-            check_same_button_link: t.check_same_button_link === 1,
-            check_timers: t.check_timers === 1,
-            check_payment_links: t.check_payment_links === 1,
-          })),
-        }),
-      });
-      if (!res.ok) throw new Error("Failed to save list");
-      setSaveFileName("");
-      onBanner({ type: "success", text: `Saved "${listName}" to cloud archive.` });
-      await onRefresh();
-    } catch (err) {
-      onBanner({
-        type: "error",
-        text: err instanceof Error ? err.message : "Failed saving list",
-      });
-    } finally {
-      setSavingList(false);
-    }
   };
 
   const handleBulkAction = async (
@@ -496,353 +231,21 @@ export function WebsitesSection({
 
   return (
     <div className="min-w-0 space-y-6">
-      {/* Top Row: Two Completely Separate Link Input Sections (Landing Pages & Thank-You Pages) */}
+      {/* Top Row: Two Identical-Feature Link Input Sections (Landing Pages & Thank-You Pages) */}
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
-        {/* Section 1: Landing Pages */}
-        <form
-          onSubmit={handleAddTargets}
-          className="flex min-w-0 flex-col justify-between space-y-4 rounded-2xl border border-[#7047F5]/30 bg-[var(--bg-surface)] p-4 shadow-2xs sm:p-5"
-        >
-          <div className="space-y-4">
-            <div className="flex flex-wrap items-start justify-between gap-2.5">
-              <div className="min-w-0">
-                <h2 className="text-base font-bold text-[var(--text-primary)]">
-                  1. Landing Pages
-                </h2>
-                <p className="text-xs text-[var(--text-secondary)]">
-                  Checks page loading, speed, and if a payment link exists,
-                  verifies all page buttons match it.
-                </p>
-              </div>
-              <div className="inline-flex shrink-0 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface-secondary)] p-0.5 text-xs font-medium">
-                <button
-                  type="button"
-                  onClick={() => setAddMode("bulk")}
-                  className={`rounded-md px-2.5 py-1 cursor-pointer ${
-                    addMode === "bulk"
-                      ? "bg-[#7047F5] text-white"
-                      : "text-[var(--text-secondary)]"
-                  }`}
-                >
-                  Multiple
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setAddMode("single")}
-                  className={`rounded-md px-2.5 py-1 cursor-pointer ${
-                    addMode === "single"
-                      ? "bg-[#7047F5] text-white"
-                      : "text-[var(--text-secondary)]"
-                  }`}
-                >
-                  Single
-                </button>
-              </div>
-            </div>
-
-            {addMode === "bulk" ? (
-              <div>
-                <div className="mb-1 flex items-center justify-between text-xs">
-                  <label className="font-medium text-[var(--text-primary)]">
-                    Paste Landing Page URLs (one per line)
-                  </label>
-                  <span className="font-medium text-[#10B981]">
-                    {parsedBulkPreview.valid.length} valid
-                    {parsedBulkPreview.invalid.length > 0 &&
-                      ` • ${parsedBulkPreview.invalid.length} invalid`}
-                  </span>
-                </div>
-                <textarea
-                  required
-                  rows={5}
-                  value={bulkLinks}
-                  onChange={(e) => setBulkLinks(e.target.value)}
-                  placeholder={`https://yoursite.com/workshop/\nhttps://yoursite.com/offer/`}
-                  className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface-secondary)] px-3 py-2 font-mono text-xs text-[var(--text-primary)] focus:border-[#7047F5] focus:outline-none"
-                />
-              </div>
-            ) : (
-              <div className="space-y-3">
-                <div>
-                  <label className="mb-1 block text-xs font-medium text-[var(--text-primary)]">
-                    Landing Page Name
-                  </label>
-                  <input
-                    required
-                    type="text"
-                    value={singleName}
-                    onChange={(e) => setSingleName(e.target.value)}
-                    placeholder="Workshop Landing Page"
-                    className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface-secondary)] px-3 py-2 text-xs text-[var(--text-primary)] focus:border-[#7047F5] focus:outline-none"
-                  />
-                </div>
-                <div>
-                  <label className="mb-1 block text-xs font-medium text-[var(--text-primary)]">
-                    Landing Page URL
-                  </label>
-                  <input
-                    required
-                    type="url"
-                    value={singleUrl}
-                    onChange={(e) => setSingleUrl(e.target.value)}
-                    placeholder="https://yoursite.com/workshop/"
-                    className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface-secondary)] px-3 py-2 text-xs text-[var(--text-primary)] focus:border-[#7047F5] focus:outline-none"
-                  />
-                </div>
-              </div>
-            )}
-          </div>
-
-          <div className="space-y-3">
-            <button
-              type="submit"
-              disabled={savingTarget}
-              className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl bg-[#7047F5] px-4 py-2.5 text-xs font-semibold text-white shadow-xs transition hover:bg-[#8B5CF6] disabled:opacity-50 cursor-pointer"
-            >
-              <Plus className="h-3.5 w-3.5" />
-              {savingTarget ? "Saving..." : "Save Landing Page(s)"}
-            </button>
-
-            {/* Collapsible CSV Import & Advanced Rules */}
-            <div className="border-t border-[var(--border-subtle)] pt-3">
-            <button
-              type="button"
-              onClick={() => setShowAdvanced(!showAdvanced)}
-              className="flex w-full items-center justify-between text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
-            >
-              <span>CSV Import, Backup &amp; Custom Rules</span>
-              {showAdvanced ? (
-                <ChevronDown className="h-3.5 w-3.5" />
-              ) : (
-                <ChevronRight className="h-3.5 w-3.5" />
-              )}
-            </button>
-
-            {showAdvanced && (
-              <div className="mt-3 space-y-2.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface-secondary)] p-3 text-xs">
-                <label className="flex cursor-pointer items-center justify-between rounded-lg border border-dashed border-[var(--border-subtle)] px-3 py-2 hover:border-[#7047F5]/60">
-                  <span className="inline-flex items-center gap-1.5 font-medium text-[var(--text-primary)]">
-                    <FileUp className="h-3.5 w-3.5 text-[#7047F5]" />
-                    Import .CSV / .TXT / .JSON
-                  </span>
-                  <span className="text-[11px] text-[#7047F5]">Browse</span>
-                  <input
-                    type="file"
-                    accept=".csv,.txt,.json"
-                    onChange={handleImportFile}
-                    className="hidden"
-                  />
-                </label>
-
-                <div className="grid grid-cols-2 gap-2">
-                  <input
-                    type="text"
-                    value={expectedStatuses}
-                    onChange={(e) => setExpectedStatuses(e.target.value)}
-                    placeholder="HTTP (200,201)"
-                    className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 py-1.5 text-[var(--text-primary)]"
-                  />
-                  <input
-                    type="text"
-                    value={requiredText}
-                    onChange={(e) => setRequiredText(e.target.value)}
-                    placeholder="Keyword (optional)"
-                    className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 py-1.5 text-[var(--text-primary)]"
-                  />
-                </div>
-                <input
-                  type="text"
-                  value={expectedButtonLink}
-                  onChange={(e) => setExpectedButtonLink(e.target.value)}
-                  placeholder="Expected button link (blank = auto)"
-                  className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 py-1.5 text-[var(--text-primary)]"
-                />
-                <input
-                  type="text"
-                  value={buttonSelector}
-                  onChange={(e) => setButtonSelector(e.target.value)}
-                  placeholder="Button CSS selector (optional)"
-                  className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 py-1.5 text-[var(--text-primary)]"
-                />
-                <input
-                  type="text"
-                  value={timerSelector}
-                  onChange={(e) => setTimerSelector(e.target.value)}
-                  placeholder="Timer CSS selector (optional)"
-                  className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 py-1.5 text-[var(--text-primary)]"
-                />
-                <input
-                  type="text"
-                  value={paymentSelector}
-                  onChange={(e) => setPaymentSelector(e.target.value)}
-                  placeholder="Payment CSS selector (optional)"
-                  className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 py-1.5 text-[var(--text-primary)]"
-                />
-
-                <div className="flex gap-2 border-t border-[var(--border-subtle)] pt-2">
-                  <input
-                    type="text"
-                    value={saveFileName}
-                    onChange={(e) => setSaveFileName(e.target.value)}
-                    placeholder="Backup file name"
-                    className="flex-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 py-1.5 text-[var(--text-primary)]"
-                  />
-                  <button
-                    type="button"
-                    disabled={savingList}
-                    onClick={handleSaveArchive}
-                    className="rounded-lg bg-[#7047F5] px-3 py-1.5 font-semibold text-white hover:bg-[#8B5CF6] cursor-pointer"
-                  >
-                    {savingList ? "..." : "Save"}
-                  </button>
-                </div>
-                <div className="flex gap-2">
-                  <button
-                    type="button"
-                    onClick={() =>
-                      downloadFile(
-                        "webqa-urls.csv",
-                        [
-                          "name,url,category",
-                          ...targets.map(
-                            (t) => `"${t.name}","${t.url}","${t.category}"`
-                          ),
-                        ].join("\n"),
-                        "text/csv"
-                      )
-                    }
-                    className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 py-1 text-[11px] font-medium text-[var(--text-primary)] cursor-pointer"
-                  >
-                    <Download className="h-3 w-3" /> Export CSV
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      downloadFile(
-                        "webqa-urls.json",
-                        JSON.stringify(targets, null, 2),
-                        "application/json"
-                      )
-                    }
-                    className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 py-1 text-[11px] font-medium text-[var(--text-primary)] cursor-pointer"
-                  >
-                    <Download className="h-3 w-3" /> Export JSON
-                  </button>
-                </div>
-              </div>
-            )}
-            </div>
-          </div>
-        </form>
-
-          {/* Section 2: Thank-You Pages (WhatsApp Button Link Check) */}
-          <form
-            onSubmit={handleAddThankYouTargets}
-            className="flex min-w-0 flex-col justify-between space-y-4 rounded-2xl border border-[#10B981]/30 bg-[var(--bg-surface)] p-4 shadow-2xs sm:p-5"
-          >
-            <div className="space-y-4">
-              <div className="flex flex-wrap items-start justify-between gap-2.5">
-                <div className="min-w-0">
-                  <div className="flex items-center gap-1.5">
-                    <MessageCircle className="h-4 w-4 shrink-0 text-[#10B981]" />
-                    <h2 className="text-base font-bold text-[var(--text-primary)]">
-                      2. Thank-You Pages
-                    </h2>
-                  </div>
-                  <p className="mt-0.5 text-xs text-[var(--text-secondary)]">
-                    Checks page loading, speed, and verifies every button on
-                    each page contains a WhatsApp link.
-                  </p>
-                </div>
-                <div className="inline-flex shrink-0 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface-secondary)] p-0.5 text-xs font-medium">
-                  <button
-                    type="button"
-                    onClick={() => setTyMode("bulk")}
-                    className={`rounded-md px-2.5 py-1 cursor-pointer ${
-                      tyMode === "bulk"
-                        ? "bg-[#10B981] text-white"
-                        : "text-[var(--text-secondary)]"
-                    }`}
-                  >
-                    Multiple
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setTyMode("single")}
-                    className={`rounded-md px-2.5 py-1 cursor-pointer ${
-                      tyMode === "single"
-                        ? "bg-[#10B981] text-white"
-                        : "text-[var(--text-secondary)]"
-                    }`}
-                  >
-                    Single
-                  </button>
-                </div>
-              </div>
-
-              {tyMode === "bulk" ? (
-                <div>
-                  <div className="mb-1 flex items-center justify-between text-xs">
-                    <label className="font-medium text-[var(--text-primary)]">
-                      Paste Thank-You URLs (one per line)
-                    </label>
-                    <span className="font-medium text-[#10B981]">
-                      {parsedThankYouPreview.valid.length} valid
-                      {parsedThankYouPreview.invalid.length > 0 &&
-                        ` • ${parsedThankYouPreview.invalid.length} invalid`}
-                    </span>
-                  </div>
-                  <textarea
-                    required
-                    rows={5}
-                    value={tyBulkLinks}
-                    onChange={(e) => setTyBulkLinks(e.target.value)}
-                    placeholder={`https://yoursite.com/thank-you/\nhttps://yoursite.com/thank-you-fb/`}
-                    className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface-secondary)] px-3 py-2 font-mono text-xs text-[var(--text-primary)] focus:border-[#10B981] focus:outline-none"
-                  />
-                </div>
-              ) : (
-                <div className="space-y-3">
-                  <div>
-                    <label className="mb-1 block text-xs font-medium text-[var(--text-primary)]">
-                      Thank-You Page Name
-                    </label>
-                    <input
-                      required
-                      type="text"
-                      value={tySingleName}
-                      onChange={(e) => setTySingleName(e.target.value)}
-                      placeholder="Workshop Thank You Page"
-                      className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface-secondary)] px-3 py-2 text-xs text-[var(--text-primary)] focus:border-[#10B981] focus:outline-none"
-                    />
-                  </div>
-                  <div>
-                    <label className="mb-1 block text-xs font-medium text-[var(--text-primary)]">
-                      Thank-You URL
-                    </label>
-                    <input
-                      required
-                      type="url"
-                      value={tySingleUrl}
-                      onChange={(e) => setTySingleUrl(e.target.value)}
-                      placeholder="https://yoursite.com/thank-you/"
-                      className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface-secondary)] px-3 py-2 text-xs text-[var(--text-primary)] focus:border-[#10B981] focus:outline-none"
-                    />
-                  </div>
-                </div>
-              )}
-            </div>
-
-            <button
-              type="submit"
-              disabled={savingThankYou}
-              className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl bg-[#10B981] px-4 py-2.5 text-xs font-semibold text-white shadow-xs transition hover:bg-[#059669] disabled:opacity-50 cursor-pointer"
-            >
-              <MessageCircle className="h-3.5 w-3.5" />
-              {savingThankYou ? "Saving..." : "Save Thank-You Page(s)"}
-            </button>
-          </form>
-        </div>
+        <SectionUrlCard
+          sectionType="landing"
+          sectionTargets={landingTargets}
+          onRefresh={onRefresh}
+          onBanner={onBanner}
+        />
+        <SectionUrlCard
+          sectionType="thank_you"
+          sectionTargets={thankYouTargets}
+          onRefresh={onRefresh}
+          onBanner={onBanner}
+        />
+      </div>
 
         {/* Bottom: Full-Width Monitored URLs Directory (Runs Both Landing & Thank-You Together) */}
         <div className="min-w-0 space-y-4">
@@ -870,7 +273,7 @@ export function WebsitesSection({
                       : "bg-[var(--bg-surface-secondary)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
                   }`}
                 >
-                  1. Landing Pages ({landingPaymentCount})
+                  1. Landing Pages ({landingTargets.length})
                 </button>
                 <button
                   type="button"
@@ -882,7 +285,7 @@ export function WebsitesSection({
                   }`}
                 >
                   <MessageCircle className="h-3.5 w-3.5" />
-                  2. Thank-You Pages ({thankYouCount})
+                  2. Thank-You Pages ({thankYouTargets.length})
                 </button>
               </div>
               <button
