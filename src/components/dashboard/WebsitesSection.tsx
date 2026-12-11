@@ -7,6 +7,7 @@ import {
   Download,
   FileUp,
   FolderArchive,
+  MessageCircle,
   Pause,
   Pencil,
   Play,
@@ -25,6 +26,41 @@ import {
   CATEGORY_OPTIONS,
   formatShortDate,
 } from "./types";
+
+function parseBulkLinkLines(raw: string) {
+  const lines = raw
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter(Boolean);
+  const valid: Array<{ name: string; url: string }> = [];
+  const invalid: string[] = [];
+
+  for (const line of lines) {
+    let label = "";
+    let candidate = line;
+    if (line.includes("|")) {
+      const parts = line.split("|");
+      label = parts[0]?.trim() || "";
+      candidate = parts.slice(1).join("|").trim();
+    }
+    try {
+      const u = new URL(candidate);
+      if (u.protocol === "http:" || u.protocol === "https:") {
+        valid.push({
+          name:
+            label ||
+            `${u.hostname}${u.pathname === "/" ? "" : u.pathname.slice(0, 40)}`,
+          url: u.toString(),
+        });
+      } else {
+        invalid.push(line);
+      }
+    } catch {
+      invalid.push(line);
+    }
+  }
+  return { totalLines: lines.length, valid, invalid };
+}
 
 interface WebsitesSectionProps {
   targets: CrawlTarget[];
@@ -69,6 +105,13 @@ export function WebsitesSection({
   const [showAdvanced, setShowAdvanced] = useState(false);
   const [showSavedLists, setShowSavedLists] = useState(false);
 
+  // Section 2: Thank-You Pages (WhatsApp Button Link Check)
+  const [tyMode, setTyMode] = useState<"bulk" | "single">("bulk");
+  const [tyBulkLinks, setTyBulkLinks] = useState("");
+  const [tySingleName, setTySingleName] = useState("");
+  const [tySingleUrl, setTySingleUrl] = useState("");
+  const [savingThankYou, setSavingThankYou] = useState(false);
+
   // Table Controls & Bulk Selection
   const [search, setSearch] = useState("");
   const [categoryFilter, setCategoryFilter] = useState<TargetCategory | "all">(
@@ -95,40 +138,14 @@ export function WebsitesSection({
     return map;
   }, [results]);
 
-  const parsedBulkPreview = useMemo(() => {
-    const lines = bulkLinks
-      .split(/\r?\n/)
-      .map((l) => l.trim())
-      .filter(Boolean);
-    const valid: Array<{ name: string; url: string }> = [];
-    const invalid: string[] = [];
-
-    for (const line of lines) {
-      let label = "";
-      let candidate = line;
-      if (line.includes("|")) {
-        const parts = line.split("|");
-        label = parts[0]?.trim() || "";
-        candidate = parts.slice(1).join("|").trim();
-      }
-      try {
-        const u = new URL(candidate);
-        if (u.protocol === "http:" || u.protocol === "https:") {
-          valid.push({
-            name:
-              label ||
-              `${u.hostname}${u.pathname === "/" ? "" : u.pathname.slice(0, 40)}`,
-            url: u.toString(),
-          });
-        } else {
-          invalid.push(line);
-        }
-      } catch {
-        invalid.push(line);
-      }
-    }
-    return { totalLines: lines.length, valid, invalid };
-  }, [bulkLinks]);
+  const parsedBulkPreview = useMemo(
+    () => parseBulkLinkLines(bulkLinks),
+    [bulkLinks]
+  );
+  const parsedThankYouPreview = useMemo(
+    () => parseBulkLinkLines(tyBulkLinks),
+    [tyBulkLinks]
+  );
 
   const filteredTargets = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -271,6 +288,76 @@ export function WebsitesSection({
       });
     } finally {
       setSavingTarget(false);
+    }
+  };
+
+  const handleAddThankYouTargets = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSavingThankYou(true);
+    onBanner(null);
+
+    try {
+      if (tyMode === "bulk") {
+        if (parsedThankYouPreview.valid.length === 0) {
+          throw new Error(
+            "Please enter at least one valid Thank-You http:// or https:// URL."
+          );
+        }
+        const res = await fetch("/api/targets/bulk", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            rawLinks: tyBulkLinks,
+            category: "thank_you" satisfies TargetCategory,
+            expected_statuses: "200,201",
+            check_buttons: true,
+            check_same_button_link: true,
+            check_timers: false,
+            check_payment_links: false,
+          }),
+        });
+        const data = await res.json();
+        if (!res.ok)
+          throw new Error(data.error || "Failed to save Thank-You URLs");
+        setTyBulkLinks("");
+        onBanner({
+          type: "success",
+          text: `Saved ${data.insertedCount} Thank-You URL(s) for WhatsApp button verification!`,
+        });
+      } else {
+        const res = await fetch("/api/targets", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            name: tySingleName,
+            url: tySingleUrl,
+            category: "thank_you" satisfies TargetCategory,
+            expected_statuses: "200,201",
+            check_buttons: true,
+            check_same_button_link: true,
+            check_timers: false,
+            check_payment_links: false,
+          }),
+        });
+        const data = await res.json();
+        if (!res.ok)
+          throw new Error(data.error || "Failed to save Thank-You URL");
+        setTySingleName("");
+        setTySingleUrl("");
+        onBanner({
+          type: "success",
+          text: "Saved Thank-You URL for WhatsApp button verification!",
+        });
+      }
+      await onRefresh();
+    } catch (err) {
+      onBanner({
+        type: "error",
+        text:
+          err instanceof Error ? err.message : "Failed to save Thank-You URLs",
+      });
+    } finally {
+      setSavingThankYou(false);
     }
   };
 
@@ -420,20 +507,22 @@ export function WebsitesSection({
   return (
     <div className="min-w-0 space-y-6">
       <div className="grid grid-cols-1 gap-6 xl:grid-cols-12">
-        {/* Left: Simple Add URLs Card */}
-        <form
-          onSubmit={handleAddTargets}
-          className="min-w-0 space-y-4 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4 shadow-2xs sm:p-5 xl:col-span-4"
-        >
-          <div className="flex flex-wrap items-start justify-between gap-2.5">
-            <div className="min-w-0">
-              <h2 className="text-base font-bold text-[var(--text-primary)]">
-                Add Website URLs
-              </h2>
-              <p className="text-xs text-[var(--text-secondary)]">
-                Auto-saved permanently for twice-daily automation.
-              </p>
-            </div>
+        {/* Left: Two Dedicated Input Sections (1. Landing/Payment, 2. Thank-You WhatsApp) */}
+        <div className="min-w-0 space-y-6 xl:col-span-4">
+          <form
+            onSubmit={handleAddTargets}
+            className="min-w-0 space-y-4 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4 shadow-2xs sm:p-5"
+          >
+            <div className="flex flex-wrap items-start justify-between gap-2.5">
+              <div className="min-w-0">
+                <h2 className="text-base font-bold text-[var(--text-primary)]">
+                  1. Landing &amp; Payment Pages
+                </h2>
+                <p className="text-xs text-[var(--text-secondary)]">
+                  Checks loading, speed, and if a payment link exists, verifies
+                  all page buttons match it.
+                </p>
+              </div>
             <div className="inline-flex shrink-0 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface-secondary)] p-0.5 text-xs font-medium">
               <button
                 type="button"
@@ -705,6 +794,113 @@ export function WebsitesSection({
             )}
           </div>
         </form>
+
+          {/* Input Section 2: Thank-You Pages (WhatsApp Button Link Check) */}
+          <form
+            onSubmit={handleAddThankYouTargets}
+            className="min-w-0 space-y-4 rounded-2xl border border-[#10B981]/30 bg-[var(--bg-surface)] p-4 shadow-2xs sm:p-5"
+          >
+            <div className="flex flex-wrap items-start justify-between gap-2.5">
+              <div className="min-w-0">
+                <div className="flex items-center gap-1.5">
+                  <MessageCircle className="h-4 w-4 shrink-0 text-[#10B981]" />
+                  <h2 className="text-base font-bold text-[var(--text-primary)]">
+                    2. Thank-You Pages (WhatsApp)
+                  </h2>
+                </div>
+                <p className="mt-0.5 text-xs text-[var(--text-secondary)]">
+                  Verifies every button on each Thank-You page contains a
+                  WhatsApp link; sends mail error if not.
+                </p>
+              </div>
+              <div className="inline-flex shrink-0 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface-secondary)] p-0.5 text-xs font-medium">
+                <button
+                  type="button"
+                  onClick={() => setTyMode("bulk")}
+                  className={`rounded-md px-2.5 py-1 cursor-pointer ${
+                    tyMode === "bulk"
+                      ? "bg-[#10B981] text-white"
+                      : "text-[var(--text-secondary)]"
+                  }`}
+                >
+                  Multiple
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setTyMode("single")}
+                  className={`rounded-md px-2.5 py-1 cursor-pointer ${
+                    tyMode === "single"
+                      ? "bg-[#10B981] text-white"
+                      : "text-[var(--text-secondary)]"
+                  }`}
+                >
+                  Single
+                </button>
+              </div>
+            </div>
+
+            {tyMode === "bulk" ? (
+              <div>
+                <div className="mb-1 flex items-center justify-between text-xs">
+                  <label className="font-medium text-[var(--text-primary)]">
+                    Paste Thank-You URLs (one per line)
+                  </label>
+                  <span className="font-medium text-[#10B981]">
+                    {parsedThankYouPreview.valid.length} valid
+                    {parsedThankYouPreview.invalid.length > 0 &&
+                      ` • ${parsedThankYouPreview.invalid.length} invalid`}
+                  </span>
+                </div>
+                <textarea
+                  required
+                  rows={4}
+                  value={tyBulkLinks}
+                  onChange={(e) => setTyBulkLinks(e.target.value)}
+                  placeholder={`https://yoursite.com/thank-you/\nhttps://yoursite.com/thank-you-fb/`}
+                  className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface-secondary)] px-3 py-2 font-mono text-xs text-[var(--text-primary)] focus:border-[#10B981] focus:outline-none"
+                />
+              </div>
+            ) : (
+              <div className="space-y-3">
+                <div>
+                  <label className="mb-1 block text-xs font-medium text-[var(--text-primary)]">
+                    Thank-You Page Name
+                  </label>
+                  <input
+                    required
+                    type="text"
+                    value={tySingleName}
+                    onChange={(e) => setTySingleName(e.target.value)}
+                    placeholder="Workshop Thank You Page"
+                    className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface-secondary)] px-3 py-2 text-xs text-[var(--text-primary)] focus:border-[#10B981] focus:outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-medium text-[var(--text-primary)]">
+                    Thank-You URL
+                  </label>
+                  <input
+                    required
+                    type="url"
+                    value={tySingleUrl}
+                    onChange={(e) => setTySingleUrl(e.target.value)}
+                    placeholder="https://yoursite.com/thank-you/"
+                    className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface-secondary)] px-3 py-2 text-xs text-[var(--text-primary)] focus:border-[#10B981] focus:outline-none"
+                  />
+                </div>
+              </div>
+            )}
+
+            <button
+              type="submit"
+              disabled={savingThankYou}
+              className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl bg-[#10B981] px-4 py-2.5 text-xs font-semibold text-white shadow-xs transition hover:bg-[#059669] disabled:opacity-50 cursor-pointer"
+            >
+              <MessageCircle className="h-3.5 w-3.5" />
+              {savingThankYou ? "Saving..." : "Save Thank-You URL(s)"}
+            </button>
+          </form>
+        </div>
 
         {/* Right: Managed URLs Directory */}
         <div className="min-w-0 space-y-4 xl:col-span-8">

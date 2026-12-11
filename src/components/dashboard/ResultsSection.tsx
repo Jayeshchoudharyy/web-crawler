@@ -297,30 +297,56 @@ export function ResultsSection({
 
                 <div className="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
                   {/* Payment Button Link Match */}
+                  {/* Payment or Thank-You WhatsApp Link Match */}
                   <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-3 text-xs">
-                    <div className="flex items-center gap-1.5 font-semibold text-[var(--text-primary)]">
-                      <CreditCard className="h-3.5 w-3.5 text-[#7047F5]" />
-                      <span>Payment Button Links</span>
-                    </div>
-                    <p
-                      className={`mt-1 text-[11px] font-medium ${
-                        r.buttons.paymentSameLinkStatus === "mismatched"
-                          ? "text-[#EF4444]"
-                          : r.buttons.paymentSameLinkStatus === "all_matched"
-                            ? "text-[#10B981]"
-                            : "text-[var(--text-secondary)]"
-                      }`}
-                    >
-                      {r.buttons.paymentSameLinkStatus === "all_matched"
-                        ? `All ${r.buttons.paymentButtonsFound?.length ?? 0} match same URL`
-                        : r.buttons.paymentSameLinkStatus === "mismatched"
-                          ? `${r.buttons.paymentMismatchedButtons?.length ?? 0} mismatched`
-                          : "No payment button links"}
-                    </p>
-                    {r.buttons.paymentMatchedLink && (
-                      <p className="mt-1 truncate font-mono text-[10px] text-[var(--text-secondary)]">
-                        {r.buttons.paymentMatchedLink}
-                      </p>
+                    {r.buttons.whatsappCheckStatus &&
+                    r.buttons.whatsappCheckStatus !== "skipped" ? (
+                      <>
+                        <div className="flex items-center gap-1.5 font-semibold text-[var(--text-primary)]">
+                          <Link2 className="h-3.5 w-3.5 text-[#10B981]" />
+                          <span>Thank-You WhatsApp Links</span>
+                        </div>
+                        <p
+                          className={`mt-1 text-[11px] font-medium ${
+                            r.buttons.whatsappCheckStatus === "all_whatsapp"
+                              ? "text-[#10B981]"
+                              : "text-[#EF4444]"
+                          }`}
+                        >
+                          {r.buttons.whatsappCheckStatus === "all_whatsapp"
+                            ? `All ${r.buttons.whatsappButtonsCount ?? 0} button(s) have WhatsApp`
+                            : r.buttons.whatsappCheckStatus === "no_buttons"
+                              ? "No WhatsApp link button found"
+                              : `${r.buttons.whatsappMismatchedButtons?.length ?? 0} button(s) missing WhatsApp`}
+                        </p>
+                      </>
+                    ) : (
+                      <>
+                        <div className="flex items-center gap-1.5 font-semibold text-[var(--text-primary)]">
+                          <CreditCard className="h-3.5 w-3.5 text-[#7047F5]" />
+                          <span>Payment Button Links</span>
+                        </div>
+                        <p
+                          className={`mt-1 text-[11px] font-medium ${
+                            r.buttons.paymentSameLinkStatus === "mismatched"
+                              ? "text-[#EF4444]"
+                              : r.buttons.paymentSameLinkStatus === "all_matched"
+                                ? "text-[#10B981]"
+                                : "text-[var(--text-secondary)]"
+                          }`}
+                        >
+                          {r.buttons.paymentSameLinkStatus === "all_matched"
+                            ? `All ${r.buttons.paymentButtonsFound?.length ?? 0} match same URL`
+                            : r.buttons.paymentSameLinkStatus === "mismatched"
+                              ? `${r.buttons.paymentMismatchedButtons?.length ?? 0} mismatched`
+                              : "No payment button links"}
+                        </p>
+                        {r.buttons.paymentMatchedLink && (
+                          <p className="mt-1 truncate font-mono text-[10px] text-[var(--text-secondary)]">
+                            {r.buttons.paymentMatchedLink}
+                          </p>
+                        )}
+                      </>
                     )}
                   </div>
 

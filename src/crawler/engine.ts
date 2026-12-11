@@ -266,6 +266,19 @@ const NON_PAYMENT_SOCIAL_DOMAINS = [
   "x.com",
 ];
 
+function isWhatsappLink(url: string): boolean {
+  const lower = url.toLowerCase().trim();
+  return (
+    lower.startsWith("whatsapp://") ||
+    lower.includes("chat.whatsapp.com") ||
+    lower.includes("wa.me/") ||
+    lower.includes("wa.me?") ||
+    lower.includes("api.whatsapp.com") ||
+    lower.includes("whatsapp.com/send") ||
+    lower.includes("whatsapp.com/channel")
+  );
+}
+
 function isPaymentLinkButton(url: string, label: string): boolean {
   const lowerUrl = url.toLowerCase();
   if (NON_PAYMENT_SOCIAL_DOMAINS.some((d) => lowerUrl.includes(d))) {
@@ -345,6 +358,8 @@ async function auditButtons(
 
   const linksToVerify: Array<{ text: string; tag: string; href: string }> = [];
   const linkedButtons: Array<{ name: string; link: string }> = [];
+  const unlinkedCtaButtons: Array<{ name: string; link: string }> = [];
+  const isThankYouPage = target.category === "thank_you";
 
   for (const btn of rawButtons) {
     if (btn.visible) visibleCount++;
@@ -359,7 +374,22 @@ async function auditButtons(
       btn.href.startsWith("mailto:") ||
       btn.href.startsWith("tel:")
     ) {
-      // Ignore buttons without an external/page destination link
+      if (isThankYouPage && btn.visible && btn.tag === "a" && btn.text) {
+        unlinkedCtaButtons.push({
+          name: btn.text,
+          link: btn.href || "(no link)",
+        });
+      }
+      continue;
+    }
+
+    if (btn.href.toLowerCase().startsWith("whatsapp://")) {
+      if (btn.visible) {
+        linkedButtons.push({
+          name: btn.text || `(link ${btn.tag})`,
+          link: btn.href,
+        });
+      }
       continue;
     }
 
@@ -370,7 +400,7 @@ async function auditButtons(
         (normalized.startsWith("http://") || normalized.startsWith("https://"))
       ) {
         const displayName = btn.text || `(link ${btn.tag})`;
-        if (isPaymentLinkButton(normalized, displayName)) {
+        if (!isThankYouPage && isPaymentLinkButton(normalized, displayName)) {
           linksToVerify.push({
             text: displayName,
             tag: btn.tag,
@@ -423,9 +453,9 @@ async function auditButtons(
   }
 
   // Split out payment-link buttons; non-payment buttons do not trigger link errors
-  const paymentButtonsFound = linkedButtons.filter((b) =>
-    isPaymentLinkButton(b.link, b.name)
-  );
+  const paymentButtonsFound = isThankYouPage
+    ? []
+    : linkedButtons.filter((b) => isPaymentLinkButton(b.link, b.name));
 
   const findReferenceLink = (
     group: Array<{ name: string; link: string }>,
@@ -453,13 +483,41 @@ async function auditButtons(
     return best;
   };
 
+  // Thank-You page validation: verify EVERY button contains a WhatsApp link
+  let whatsappCheckStatus: ButtonAudit["whatsappCheckStatus"] = "skipped";
+  const whatsappMismatchedButtons: MismatchedButton[] = [];
+  let whatsappButtonsCount = 0;
+
+  if (isThankYouPage) {
+    const allThankYouButtons = [...linkedButtons, ...unlinkedCtaButtons];
+    for (const btn of allThankYouButtons) {
+      if (isWhatsappLink(btn.link)) {
+        whatsappButtonsCount++;
+      } else {
+        whatsappMismatchedButtons.push({ name: btn.name, link: btn.link });
+      }
+    }
+    if (allThankYouButtons.length === 0) {
+      whatsappCheckStatus = "no_buttons";
+    } else if (whatsappMismatchedButtons.length > 0 || whatsappButtonsCount === 0) {
+      whatsappCheckStatus = "missing_whatsapp";
+    } else {
+      whatsappCheckStatus = "all_whatsapp";
+    }
+  }
+
+  // Landing/Payment page validation:
   // Check ONLY when at least one payment link is present on the page;
   // then verify all linked buttons across the whole page contain that same payment link.
   let paymentSameLinkStatus: "all_matched" | "mismatched" | "none" = "none";
   let paymentMatchedLink: string | null = null;
   const paymentMismatchedButtons: MismatchedButton[] = [];
 
-  if (target.check_same_button_link === 1 && paymentButtonsFound.length > 0) {
+  if (
+    !isThankYouPage &&
+    target.check_same_button_link === 1 &&
+    paymentButtonsFound.length > 0
+  ) {
     const expectedOverride =
       target.expected_button_link &&
       isPaymentLinkButton(target.expected_button_link, "")
@@ -496,6 +554,9 @@ async function auditButtons(
     paymentMatchedLink,
     paymentMismatchedButtons,
     paymentButtonsFound,
+    whatsappCheckStatus,
+    whatsappMismatchedButtons,
+    whatsappButtonsCount,
     buttonsFound: linkedButtons,
     issues,
   };
@@ -1017,10 +1078,10 @@ async function crawlSingleTarget(
           assetChecks,
         ] = expectedOk
           ? await Promise.all([
-              target.check_buttons === 1
+              target.check_buttons === 1 || target.category === "thank_you"
                 ? auditButtons($, finalUrl, target, urlCache)
                 : Promise.resolve(defaultButtons),
-              target.check_payment_links === 1
+              target.check_payment_links === 1 && target.category !== "thank_you"
                 ? auditPaymentLinks($, finalUrl, target.payment_selector, urlCache)
                 : Promise.resolve([] as PaymentLinkCheck[]),
               Promise.all(
@@ -1215,6 +1276,21 @@ async function crawlSingleTarget(
           seoScore: Math.max(0, Math.min(100, seoScore)),
           seoIssues,
         };
+
+        if (buttons.whatsappCheckStatus === "no_buttons") {
+          errorMessages.push(
+            "Thank-You page has no WhatsApp link buttons"
+          );
+        } else if (buttons.whatsappCheckStatus === "missing_whatsapp") {
+          const details = (buttons.whatsappMismatchedButtons || [])
+            .map((m) => `"${m.name}" -> ${m.link}`)
+            .join("; ");
+          errorMessages.push(
+            details
+              ? `Thank-You page button(s) do NOT contain a WhatsApp link (false button(s): ${details})`
+              : "Thank-You page has no button containing a WhatsApp link"
+          );
+        }
 
         if (buttons.paymentSameLinkStatus === "mismatched") {
           const details = (buttons.paymentMismatchedButtons || [])

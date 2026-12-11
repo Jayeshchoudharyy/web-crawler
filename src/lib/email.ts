@@ -61,11 +61,37 @@ export function buildCrawlEmailReport(params: {
         ? `Loaded (${describeHttpStatus(r.status_code)}, ${r.response_time_ms}ms)`
         : `Failed to Load (${describeHttpStatus(r.status_code)})`;
 
-      // Payment link consistency summary
+      // Button link summary: Thank-You (WhatsApp check) OR Payment Link check
       let buttonSummaryHtml = `<span style="color:#64748b;">No payment link on page (OK)</span>`;
       let buttonSummaryText = "No payment link on page (OK)";
 
-      if (r.buttons.paymentSameLinkStatus === "all_matched") {
+      if (r.buttons.whatsappCheckStatus === "all_whatsapp") {
+        const cnt = r.buttons.whatsappButtonsCount ?? 0;
+        buttonSummaryHtml = `<span style="color:#047857;font-weight:600;">Thank-You WhatsApp Check PASSED:</span> All ${cnt} button(s) contain WhatsApp links`;
+        buttonSummaryText = `Thank-You WhatsApp Check PASSED (${cnt} WhatsApp button(s))`;
+      } else if (
+        r.buttons.whatsappCheckStatus === "missing_whatsapp" ||
+        r.buttons.whatsappCheckStatus === "no_buttons"
+      ) {
+        const rows = (r.buttons.whatsappMismatchedButtons || [])
+          .map(
+            (m) =>
+              `<li><strong>False Button:</strong> ${escapeHtml(m.name)} → <code>${escapeHtml(m.link)}</code></li>`
+          )
+          .join("");
+        buttonSummaryHtml =
+          `<span style="color:#be123c;font-weight:600;">Thank-You WhatsApp Check FAILED</span>` +
+          (rows
+            ? `<ul style="margin:4px 0 0 18px;padding:0;color:#be123c;">${rows}</ul>`
+            : `<br/><span style="color:#be123c;">No WhatsApp link button found on page</span>`);
+        buttonSummaryText =
+          r.buttons.whatsappMismatchedButtons &&
+          r.buttons.whatsappMismatchedButtons.length > 0
+            ? `THANK-YOU WHATSAPP CHECK FAILED: ${r.buttons.whatsappMismatchedButtons
+                .map((m) => `False Button "${m.name}" -> ${m.link}`)
+                .join(", ")}`
+            : "THANK-YOU WHATSAPP CHECK FAILED: No WhatsApp link button found";
+      } else if (r.buttons.paymentSameLinkStatus === "all_matched") {
         const cnt = r.buttons.paymentButtonsFound?.length ?? 0;
         buttonSummaryHtml = `<span style="color:#047857;font-weight:600;">All ${cnt} button(s) match:</span> <a href="${escapeHtml(r.buttons.paymentMatchedLink || "#")}">${escapeHtml(r.buttons.paymentMatchedLink || "")}</a>`;
         buttonSummaryText = `All ${cnt} button(s) MATCH -> ${r.buttons.paymentMatchedLink}`;
@@ -100,7 +126,7 @@ export function buildCrawlEmailReport(params: {
         `[${r.overall_status.toUpperCase()}] ${r.target_name}`,
         `  URL: ${r.url}`,
         `  Page Loading: ${loadStatus}`,
-        `  Payment Button Check: ${buttonSummaryText}`,
+        `  Button / Link Check: ${buttonSummaryText}`,
         ...(r.error_messages.length > 0
           ? [`  Critical Errors: ${r.error_messages.join(" | ")}`]
           : []),
@@ -127,7 +153,7 @@ export function buildCrawlEmailReport(params: {
               <td style="padding:6px 8px;border-top:1px solid #f1f5f9;">${escapeHtml(loadStatus)}</td>
             </tr>
             <tr>
-              <td style="padding:6px 8px;border-top:1px solid #f1f5f9;font-weight:600;vertical-align:top;">Payment Button Check</td>
+              <td style="padding:6px 8px;border-top:1px solid #f1f5f9;font-weight:600;vertical-align:top;">Button / Link Check</td>
               <td style="padding:6px 8px;border-top:1px solid #f1f5f9;">${buttonSummaryHtml}</td>
             </tr>
             ${

@@ -75,6 +75,13 @@ export interface ButtonAudit {
   paymentMatchedLink?: string | null;
   paymentMismatchedButtons?: MismatchedButton[];
   paymentButtonsFound?: Array<{ name: string; link: string }>;
+  whatsappCheckStatus?:
+    | "all_whatsapp"
+    | "missing_whatsapp"
+    | "no_buttons"
+    | "skipped";
+  whatsappMismatchedButtons?: MismatchedButton[];
+  whatsappButtonsCount?: number;
   buttonsFound: Array<{ name: string; link: string }>;
   issues: ButtonIssue[];
 }
