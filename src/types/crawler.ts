@@ -79,6 +79,7 @@ export interface ButtonAudit {
     | "all_whatsapp"
     | "missing_whatsapp"
     | "no_buttons"
+    | "none"
     | "skipped";
   whatsappMismatchedButtons?: MismatchedButton[];
   whatsappButtonsCount?: number;

@@ -67,8 +67,11 @@ export function buildCrawlEmailReport(params: {
 
       if (r.buttons.whatsappCheckStatus === "all_whatsapp") {
         const cnt = r.buttons.whatsappButtonsCount ?? 0;
-        buttonSummaryHtml = `<span style="color:#047857;font-weight:600;">Thank-You WhatsApp Check PASSED:</span> All ${cnt} button(s) contain WhatsApp links`;
-        buttonSummaryText = `Thank-You WhatsApp Check PASSED (${cnt} WhatsApp button(s))`;
+        buttonSummaryHtml = `<span style="color:#047857;font-weight:600;">Thank-You WhatsApp Check PASSED:</span> All ${cnt} WhatsApp button link(s) open properly`;
+        buttonSummaryText = `Thank-You WhatsApp Check PASSED (${cnt} WhatsApp link(s) open properly)`;
+      } else if (r.buttons.whatsappCheckStatus === "none") {
+        buttonSummaryHtml = `<span style="color:#64748b;">No WhatsApp link on Thank-You page (OK)</span>`;
+        buttonSummaryText = "No WhatsApp link on Thank-You page (OK)";
       } else if (
         r.buttons.whatsappCheckStatus === "missing_whatsapp" ||
         r.buttons.whatsappCheckStatus === "no_buttons"
@@ -80,17 +83,17 @@ export function buildCrawlEmailReport(params: {
           )
           .join("");
         buttonSummaryHtml =
-          `<span style="color:#be123c;font-weight:600;">Thank-You WhatsApp Check FAILED</span>` +
+          `<span style="color:#be123c;font-weight:600;">Thank-You WhatsApp Link FAILED (Not Opening)</span>` +
           (rows
             ? `<ul style="margin:4px 0 0 18px;padding:0;color:#be123c;">${rows}</ul>`
-            : `<br/><span style="color:#be123c;">No WhatsApp link button found on page</span>`);
+            : "");
         buttonSummaryText =
           r.buttons.whatsappMismatchedButtons &&
           r.buttons.whatsappMismatchedButtons.length > 0
-            ? `THANK-YOU WHATSAPP CHECK FAILED: ${r.buttons.whatsappMismatchedButtons
+            ? `THANK-YOU WHATSAPP LINK FAILED: ${r.buttons.whatsappMismatchedButtons
                 .map((m) => `False Button "${m.name}" -> ${m.link}`)
                 .join(", ")}`
-            : "THANK-YOU WHATSAPP CHECK FAILED: No WhatsApp link button found";
+            : "THANK-YOU WHATSAPP LINK FAILED";
       } else if (r.buttons.paymentSameLinkStatus === "all_matched") {
         const cnt = r.buttons.paymentButtonsFound?.length ?? 0;
         buttonSummaryHtml = `<span style="color:#047857;font-weight:600;">All ${cnt} button(s) match:</span> <a href="${escapeHtml(r.buttons.paymentMatchedLink || "#")}">${escapeHtml(r.buttons.paymentMatchedLink || "")}</a>`;

@@ -316,14 +316,16 @@ export function ResultsSection({
                           className={`mt-1 text-[11px] font-medium ${
                             r.buttons.whatsappCheckStatus === "all_whatsapp"
                               ? "text-[#10B981]"
-                              : "text-[#EF4444]"
+                              : r.buttons.whatsappCheckStatus === "none"
+                                ? "text-[var(--text-secondary)]"
+                                : "text-[#EF4444]"
                           }`}
                         >
                           {r.buttons.whatsappCheckStatus === "all_whatsapp"
-                            ? `All ${r.buttons.whatsappButtonsCount ?? 0} button(s) have WhatsApp`
-                            : r.buttons.whatsappCheckStatus === "no_buttons"
-                              ? "No WhatsApp link button found"
-                              : `${r.buttons.whatsappMismatchedButtons?.length ?? 0} button(s) missing WhatsApp`}
+                            ? `All ${r.buttons.whatsappButtonsCount ?? 0} WhatsApp link(s) open properly`
+                            : r.buttons.whatsappCheckStatus === "none"
+                              ? "No WhatsApp link on page (OK)"
+                              : `${r.buttons.whatsappMismatchedButtons?.length ?? 0} WhatsApp link(s) not opening`}
                         </p>
                       </>
                     ) : (

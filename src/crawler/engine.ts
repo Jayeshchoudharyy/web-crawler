@@ -203,7 +203,7 @@ function checkUrlReachabilityCached(
       return {
         statusCode: res.status,
         ok: res.status >= 200 && res.status < 400,
-        bodySnippet: text.slice(0, 4000).toLowerCase(),
+        bodySnippet: text.slice(0, 16000).toLowerCase(),
         durationMs: Date.now() - startMs,
         error: null,
       };
@@ -277,6 +277,43 @@ function isWhatsappLink(url: string): boolean {
     lower.includes("whatsapp.com/send") ||
     lower.includes("whatsapp.com/channel")
   );
+}
+
+async function checkWhatsappLinkOpens(
+  url: string,
+  urlCache: Map<string, Promise<ReachabilityResult>>
+): Promise<{ ok: boolean; reason: string | null }> {
+  if (url.toLowerCase().trim().startsWith("whatsapp://")) {
+    return { ok: true, reason: null };
+  }
+
+  const check = await checkUrlReachabilityCached(url, urlCache, 6500, true);
+  if (!check.ok) {
+    return {
+      ok: false,
+      reason:
+        check.error ||
+        `WhatsApp link returned HTTP ${check.statusCode ?? "error"}`,
+    };
+  }
+
+  const lowerUrl = url.toLowerCase();
+  if (lowerUrl.includes("chat.whatsapp.com")) {
+    const $wa = cheerio.load(check.bodySnippet);
+    const ogTitle = $wa('meta[property="og:title"]').attr("content")?.trim() || "";
+    const resetMsg =
+      check.bodySnippet.includes("invite link was reset") ||
+      check.bodySnippet.includes("couldn't find this group") ||
+      check.bodySnippet.includes("invalid invite link");
+    if (!ogTitle || resetMsg) {
+      return {
+        ok: false,
+        reason: "WhatsApp group invite link is invalid, reset, or not opening",
+      };
+    }
+  }
+
+  return { ok: true, reason: null };
 }
 
 function isPaymentLinkButton(url: string, label: string): boolean {
@@ -358,7 +395,6 @@ async function auditButtons(
 
   const linksToVerify: Array<{ text: string; tag: string; href: string }> = [];
   const linkedButtons: Array<{ name: string; link: string }> = [];
-  const unlinkedCtaButtons: Array<{ name: string; link: string }> = [];
   const isThankYouPage = target.category === "thank_you";
 
   for (const btn of rawButtons) {
@@ -374,12 +410,6 @@ async function auditButtons(
       btn.href.startsWith("mailto:") ||
       btn.href.startsWith("tel:")
     ) {
-      if (isThankYouPage && btn.visible && btn.tag === "a" && btn.text) {
-        unlinkedCtaButtons.push({
-          name: btn.text,
-          link: btn.href || "(no link)",
-        });
-      }
       continue;
     }
 
@@ -483,43 +513,66 @@ async function auditButtons(
     return best;
   };
 
-  // Thank-You page validation: verify EVERY button contains a WhatsApp link
+  // Thank-You page validation:
+  // If no WhatsApp link is present on the page, give NO error.
+  // Only when button(s) contain a WhatsApp link, verify each WhatsApp link opens properly.
   let whatsappCheckStatus: ButtonAudit["whatsappCheckStatus"] = "skipped";
   const whatsappMismatchedButtons: MismatchedButton[] = [];
   let whatsappButtonsCount = 0;
 
   if (isThankYouPage) {
-    const allThankYouButtons = [...linkedButtons, ...unlinkedCtaButtons];
-    const expectedTyLink = target.expected_button_link?.trim()
-      ? (() => {
-          try {
-            return normalizeLinkForComparison(
-              target.expected_button_link.trim(),
-              baseUrl
-            );
-          } catch {
-            return target.expected_button_link.trim();
-          }
-        })()
-      : null;
-
-    for (const btn of allThankYouButtons) {
-      const hasWhatsapp = isWhatsappLink(btn.link);
-      const matchesOverride = expectedTyLink
-        ? btn.link === expectedTyLink
-        : true;
-      if (hasWhatsapp && matchesOverride) {
-        whatsappButtonsCount++;
-      } else {
-        whatsappMismatchedButtons.push({ name: btn.name, link: btn.link });
-      }
-    }
-    if (allThankYouButtons.length === 0) {
-      whatsappCheckStatus = "no_buttons";
-    } else if (whatsappMismatchedButtons.length > 0 || whatsappButtonsCount === 0) {
-      whatsappCheckStatus = "missing_whatsapp";
+    const whatsappButtons = linkedButtons.filter((b) => isWhatsappLink(b.link));
+    if (whatsappButtons.length === 0) {
+      whatsappCheckStatus = "none";
     } else {
-      whatsappCheckStatus = "all_whatsapp";
+      const expectedTyLink = target.expected_button_link?.trim()
+        ? (() => {
+            try {
+              return normalizeLinkForComparison(
+                target.expected_button_link.trim(),
+                baseUrl
+              );
+            } catch {
+              return target.expected_button_link.trim();
+            }
+          })()
+        : null;
+
+      const uniqueWaUrls = Array.from(
+        new Set(whatsappButtons.map((b) => b.link))
+      );
+      const waChecks = new Map<
+        string,
+        { ok: boolean; reason: string | null }
+      >();
+      await Promise.all(
+        uniqueWaUrls.map(async (waUrl) => {
+          waChecks.set(waUrl, await checkWhatsappLinkOpens(waUrl, urlCache));
+        })
+      );
+
+      for (const btn of whatsappButtons) {
+        const probe = waChecks.get(btn.link);
+        const matchesOverride = expectedTyLink
+          ? btn.link === expectedTyLink
+          : true;
+        if (probe?.ok && matchesOverride) {
+          whatsappButtonsCount++;
+        } else {
+          const reason = !matchesOverride
+            ? `Expected ${expectedTyLink}`
+            : probe?.reason || "Not opening properly";
+          whatsappMismatchedButtons.push({
+            name: btn.name,
+            link: `${btn.link} (${reason})`,
+          });
+        }
+      }
+
+      whatsappCheckStatus =
+        whatsappMismatchedButtons.length > 0
+          ? "missing_whatsapp"
+          : "all_whatsapp";
     }
   }
 
@@ -1294,18 +1347,12 @@ async function crawlSingleTarget(
           seoIssues,
         };
 
-        if (buttons.whatsappCheckStatus === "no_buttons") {
-          errorMessages.push(
-            "Thank-You page has no WhatsApp link buttons"
-          );
-        } else if (buttons.whatsappCheckStatus === "missing_whatsapp") {
+        if (buttons.whatsappCheckStatus === "missing_whatsapp") {
           const details = (buttons.whatsappMismatchedButtons || [])
             .map((m) => `"${m.name}" -> ${m.link}`)
             .join("; ");
           errorMessages.push(
-            details
-              ? `Thank-You page button(s) do NOT contain a WhatsApp link (false button(s): ${details})`
-              : "Thank-You page has no button containing a WhatsApp link"
+            `Thank-You WhatsApp link not opening properly (false button(s): ${details})`
           );
         }
 
