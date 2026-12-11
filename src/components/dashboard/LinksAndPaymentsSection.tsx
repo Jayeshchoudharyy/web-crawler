@@ -73,6 +73,7 @@ export function LinkMonitoringSection({
                     className={`inline-flex items-center gap-1 rounded-full px-3 py-1 text-xs font-semibold ${
                       r.buttons.whatsappCheckStatus === "missing_whatsapp" ||
                       r.buttons.whatsappCheckStatus === "no_buttons" ||
+                      r.buttons.whatsappCheckStatus === "none" ||
                       r.buttons.paymentSameLinkStatus === "mismatched" ||
                       r.buttons.sameLinkStatus === "mismatched"
                         ? "bg-[#EF4444]/15 text-[#EF4444]"
@@ -85,6 +86,7 @@ export function LinkMonitoringSection({
                   >
                     {r.buttons.whatsappCheckStatus === "missing_whatsapp" ||
                     r.buttons.whatsappCheckStatus === "no_buttons" ||
+                    r.buttons.whatsappCheckStatus === "none" ||
                     r.buttons.paymentSameLinkStatus === "mismatched" ||
                     r.buttons.sameLinkStatus === "mismatched" ? (
                       <XCircle className="h-3.5 w-3.5" />
@@ -93,23 +95,33 @@ export function LinkMonitoringSection({
                       r.buttons.sameLinkStatus === "all_matched" ? (
                       <CheckCircle2 className="h-3.5 w-3.5" />
                     ) : null}
-                    {r.buttons.whatsappCheckStatus === "missing_whatsapp"
-                      ? `WhatsApp Mismatch / Failed (${r.buttons.whatsappMismatchedButtons?.length ?? 0})`
-                      : r.buttons.whatsappCheckStatus === "none"
-                        ? "No WhatsApp Link (OK)"
-                        : r.buttons.whatsappCheckStatus === "all_whatsapp"
-                          ? `WhatsApp Links Match (${r.buttons.whatsappButtonsCount ?? 0})`
-                          : r.buttons.paymentSameLinkStatus === "mismatched"
-                            ? `Payment Mismatch (${r.buttons.paymentMismatchedButtons?.length ?? 0})`
-                            : r.buttons.sameLinkStatus === "mismatched"
-                              ? `Button Link Mismatch (${r.buttons.mismatchedButtons.length})`
-                              : r.buttons.paymentSameLinkStatus === "all_matched"
-                                ? `Payment Links Match (${r.buttons.paymentButtonsFound?.length ?? 0})`
-                                : r.buttons.sameLinkStatus === "all_matched"
-                                  ? "All Other Buttons Match"
-                                  : "No Payment Buttons"}
+                    {r.buttons.whatsappCheckStatus === "missing_whatsapp" ||
+                    r.buttons.whatsappCheckStatus === "no_buttons" ||
+                    r.buttons.whatsappCheckStatus === "none"
+                      ? "No WhatsApp link found"
+                      : r.buttons.whatsappCheckStatus === "all_whatsapp"
+                        ? `WhatsApp link present (${r.buttons.whatsappButtonsCount ?? 1})`
+                        : r.buttons.paymentSameLinkStatus === "mismatched"
+                          ? `Payment Mismatch (${r.buttons.paymentMismatchedButtons?.length ?? 0})`
+                          : r.buttons.sameLinkStatus === "mismatched"
+                            ? `Button Link Mismatch (${r.buttons.mismatchedButtons.length})`
+                            : r.buttons.paymentSameLinkStatus === "all_matched"
+                              ? `Payment Links Match (${r.buttons.paymentButtonsFound?.length ?? 0})`
+                              : r.buttons.sameLinkStatus === "all_matched"
+                                ? "All Other Buttons Match"
+                                : "No Payment Buttons"}
                   </span>
                 </div>
+
+                {r.buttons.whatsappCheckStatus === "all_whatsapp" &&
+                  (r.buttons.whatsappMatchedLink ||
+                    (r.buttons.whatsappLinksFound?.length ?? 0) > 0) && (
+                    <p className="mt-2 break-all rounded-lg bg-[var(--bg-surface-secondary)] px-3 py-2 font-mono text-[11px] text-[#10B981]">
+                      WhatsApp link present:{" "}
+                      {r.buttons.whatsappMatchedLink ||
+                        r.buttons.whatsappLinksFound?.[0]?.link}
+                    </p>
+                  )}
 
                 {(r.buttons.whatsappMismatchedButtons?.length ?? 0) > 0 && (
                   <div className="mt-3 rounded-xl border border-[#EF4444]/30 bg-[#EF4444]/5 p-3 text-xs">

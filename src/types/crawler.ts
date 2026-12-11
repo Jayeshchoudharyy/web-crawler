@@ -81,6 +81,8 @@ export interface ButtonAudit {
     | "no_buttons"
     | "none"
     | "skipped";
+  whatsappMatchedLink?: string | null;
+  whatsappLinksFound?: Array<{ name: string; link: string }>;
   whatsappMismatchedButtons?: MismatchedButton[];
   whatsappButtonsCount?: number;
   buttonsFound: Array<{ name: string; link: string }>;

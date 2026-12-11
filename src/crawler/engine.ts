@@ -434,43 +434,6 @@ function isWhatsappLink(url: string): boolean {
   );
 }
 
-async function checkWhatsappLinkOpens(
-  url: string,
-  urlCache: Map<string, Promise<ReachabilityResult>>
-): Promise<{ ok: boolean; reason: string | null }> {
-  if (url.toLowerCase().trim().startsWith("whatsapp://")) {
-    return { ok: true, reason: null };
-  }
-
-  const check = await checkUrlReachabilityCached(url, urlCache, 6500, true);
-  if (!check.ok) {
-    return {
-      ok: false,
-      reason:
-        check.error ||
-        `WhatsApp link returned HTTP ${check.statusCode ?? "error"}`,
-    };
-  }
-
-  const lowerUrl = url.toLowerCase();
-  if (lowerUrl.includes("chat.whatsapp.com")) {
-    const $wa = cheerio.load(check.bodySnippet);
-    const ogTitle = $wa('meta[property="og:title"]').attr("content")?.trim() || "";
-    const resetMsg =
-      check.bodySnippet.includes("invite link was reset") ||
-      check.bodySnippet.includes("couldn't find this group") ||
-      check.bodySnippet.includes("invalid invite link");
-    if (!ogTitle || resetMsg) {
-      return {
-        ok: false,
-        reason: "WhatsApp group invite link is invalid, reset, or not opening",
-      };
-    }
-  }
-
-  return { ok: true, reason: null };
-}
-
 function isPaymentLinkButton(url: string, label: string): boolean {
   const lowerUrl = url.toLowerCase();
   if (NON_PAYMENT_SOCIAL_DOMAINS.some((d) => lowerUrl.includes(d))) {
@@ -491,7 +454,7 @@ async function auditButtons(
 ): Promise<ButtonAudit> {
   const selector =
     target.button_selector ||
-    'button, input[type="submit"], input[type="button"], [role="button"], a[class*="btn"], a[class*="button"], a[class*="cta"], a[class*="elementor-button"], [data-payment-link], a[href*="rzp.io"], a[href*="razorpay"], a[href*="stripe"], a[href*="paypal"], a[href*="checkout"], a[href*="pay"]';
+    'button, input[type="submit"], input[type="button"], [role="button"], a[class*="btn"], a[class*="button"], a[class*="cta"], a[class*="elementor-button"], [data-payment-link], a[href*="rzp.io"], a[href*="razorpay"], a[href*="stripe"], a[href*="paypal"], a[href*="checkout"], a[href*="pay"], a[href*="wa.me"], a[href*="whatsapp.com"], a[href^="whatsapp://"]';
 
   const seenDomEls = new Set<CheerioNode>();
   const rawButtons = $(selector)
@@ -669,63 +632,23 @@ async function auditButtons(
   };
 
   // Thank-You page validation:
-  // If NO WhatsApp link is present on the page, give NO error.
-  // Only when WhatsApp link(s) ARE present, verify all linked buttons match that same WhatsApp link AND open properly.
+  // If at least ONE WhatsApp button/link is present on the page, return "WhatsApp link present" with NO error.
+  // Only give an error if NO WhatsApp link exists on the Thank-You page.
   let whatsappCheckStatus: ButtonAudit["whatsappCheckStatus"] = "skipped";
+  let whatsappMatchedLink: string | null = null;
+  let whatsappLinksFound: Array<{ name: string; link: string }> = [];
   const whatsappMismatchedButtons: MismatchedButton[] = [];
   let whatsappButtonsCount = 0;
 
   if (isThankYouPage) {
     const whatsappButtons = linkedButtons.filter((b) => isWhatsappLink(b.link));
     if (whatsappButtons.length === 0) {
-      whatsappCheckStatus = "none";
+      whatsappCheckStatus = "missing_whatsapp";
     } else {
-      const expectedOverride =
-        target.expected_button_link?.trim() &&
-        isWhatsappLink(target.expected_button_link.trim())
-          ? target.expected_button_link.trim()
-          : null;
-      const expectedWaLink = findReferenceLink(
-        whatsappButtons,
-        expectedOverride
-      );
-
-      const uniqueWaUrls = Array.from(
-        new Set(whatsappButtons.map((b) => b.link))
-      );
-      const waChecks = new Map<
-        string,
-        { ok: boolean; reason: string | null }
-      >();
-      await Promise.all(
-        uniqueWaUrls.map(async (waUrl) => {
-          waChecks.set(waUrl, await checkWhatsappLinkOpens(waUrl, urlCache));
-        })
-      );
-
-      for (const btn of linkedButtons) {
-        if (btn.link !== expectedWaLink) {
-          whatsappMismatchedButtons.push({
-            name: btn.name,
-            link: `${btn.link} (mismatched — expected ${expectedWaLink})`,
-          });
-          continue;
-        }
-        const probe = waChecks.get(btn.link);
-        if (probe?.ok) {
-          whatsappButtonsCount++;
-        } else {
-          whatsappMismatchedButtons.push({
-            name: btn.name,
-            link: `${btn.link} (${probe?.reason || "not opening properly"})`,
-          });
-        }
-      }
-
-      whatsappCheckStatus =
-        whatsappMismatchedButtons.length > 0
-          ? "missing_whatsapp"
-          : "all_whatsapp";
+      whatsappLinksFound = whatsappButtons;
+      whatsappButtonsCount = whatsappButtons.length;
+      whatsappMatchedLink = whatsappButtons[0].link;
+      whatsappCheckStatus = "all_whatsapp";
     }
   }
 
@@ -778,6 +701,8 @@ async function auditButtons(
     paymentMismatchedButtons,
     paymentButtonsFound,
     whatsappCheckStatus,
+    whatsappMatchedLink,
+    whatsappLinksFound,
     whatsappMismatchedButtons,
     whatsappButtonsCount,
     buttonsFound: linkedButtons,
@@ -1526,12 +1451,7 @@ async function crawlSingleTarget(
         };
 
         if (buttons.whatsappCheckStatus === "missing_whatsapp") {
-          const details = (buttons.whatsappMismatchedButtons || [])
-            .map((m) => `"${m.name}" -> ${m.link}`)
-            .join("; ");
-          errorMessages.push(
-            `Thank-You WhatsApp button mismatch/error (false button(s): ${details})`
-          );
+          errorMessages.push("No WhatsApp link found on Thank-You page");
         }
 
         if (buttons.paymentSameLinkStatus === "mismatched") {

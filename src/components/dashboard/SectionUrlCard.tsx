@@ -257,7 +257,7 @@ export function SectionUrlCard({
             </div>
             <p className="mt-0.5 text-xs text-[var(--text-secondary)]">
               {isThankYou
-                ? "Checks loading, speed, and if a WhatsApp link exists, verifies all page buttons match it and open properly (no error if absent)."
+                ? "Checks loading, speed, and confirms at least one WhatsApp button/link is present (error only if none found)."
                 : "Checks page loading, speed, and if a payment link exists, verifies all page buttons match it."}
             </p>
           </div>

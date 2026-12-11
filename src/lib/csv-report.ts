@@ -39,7 +39,11 @@ export function buildCsvReport(results: CrawlResultRecord[]): string {
       r.response_time_ms,
       isThankYou ? "Skipped" : r.buttons.paymentSameLinkStatus ?? "none",
       isThankYou ? "" : r.buttons.paymentMatchedLink ?? "",
-      isThankYou ? r.buttons.whatsappCheckStatus : "Skipped",
+      isThankYou
+        ? r.buttons.whatsappCheckStatus === "all_whatsapp"
+          ? "WhatsApp link present"
+          : "No WhatsApp link found"
+        : "Skipped",
       mismatched,
       r.error_messages.join(" | "),
     ];
