@@ -799,14 +799,14 @@ export function SettingsSection({
               </label>
               <input
                 type="number"
-                min={200}
+                min={3500}
                 max={30000}
                 value={thresholdInput}
                 onChange={(e) => setThresholdInput(e.target.value)}
                 className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface-secondary)] px-3 py-2 font-mono text-[var(--text-primary)]"
               />
               <p className="mt-1 text-[11px] text-[var(--text-secondary)]">
-                Pages slower than this trigger a high load time error.
+                Minimum 3500ms per page crawl; slower pages trigger a high load time error.
               </p>
             </div>
             <div>

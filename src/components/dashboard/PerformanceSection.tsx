@@ -63,7 +63,7 @@ export function PerformanceSection({
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     const num = Number(thresholdInput);
-    if (Number.isNaN(num) || num < 200) return;
+    if (Number.isNaN(num) || num < 3500) return;
     setSaving(true);
     try {
       await onSaveThreshold(num);
@@ -93,7 +93,7 @@ export function PerformanceSection({
           </label>
           <input
             type="number"
-            min={200}
+            min={3500}
             max={30000}
             value={thresholdInput}
             onChange={(e) => setThresholdInput(e.target.value)}

@@ -15,6 +15,18 @@ import type {
   TimerAudit,
 } from "@/types/crawler";
 
+export const MIN_PERF_THRESHOLD_MS = 3500;
+export const MAX_PERF_THRESHOLD_MS = 30000;
+
+export function normalizePerfThresholdMs(value: unknown): number {
+  const num = Number(value);
+  if (!Number.isFinite(num)) return MIN_PERF_THRESHOLD_MS;
+  return Math.max(
+    MIN_PERF_THRESHOLD_MS,
+    Math.min(MAX_PERF_THRESHOLD_MS, Math.round(num))
+  );
+}
+
 interface LocalStore {
   nextTargetId: number;
   nextRunId: number;
@@ -423,7 +435,7 @@ function readLocalStore(): LocalStore {
       nextResultId: 1,
       nextListId: 1,
       alertEmail: process.env.ALERT_EMAIL_TO?.trim() || "",
-      perfThresholdMs: 2500,
+      perfThresholdMs: MIN_PERF_THRESHOLD_MS,
       requestTimeoutMs: 10000,
       targets: seededTargets,
       runs: [],
@@ -450,7 +462,7 @@ function readLocalStore(): LocalStore {
   return {
     ...parsed,
     nextListId: parsed.nextListId ?? 1,
-    perfThresholdMs: parsed.perfThresholdMs ?? 2500,
+    perfThresholdMs: normalizePerfThresholdMs(parsed.perfThresholdMs),
     requestTimeoutMs: parsed.requestTimeoutMs ?? 10000,
     savedLists: parsed.savedLists ?? [],
     targets: dedupedTargets,
@@ -658,7 +670,7 @@ export async function getDashboardSnapshot(): Promise<{
     );
     const alertEmail =
       store.alertEmail || process.env.ALERT_EMAIL_TO?.trim() || "";
-    const perfThresholdMs = store.perfThresholdMs ?? 2500;
+    const perfThresholdMs = normalizePerfThresholdMs(store.perfThresholdMs);
     const requestTimeoutMs = store.requestTimeoutMs ?? 10000;
     return {
       targets,
@@ -694,9 +706,9 @@ export async function getDashboardSnapshot(): Promise<{
   }
   const dbEmail = settingsMap.get("alert_email") || "";
   const alertEmail = dbEmail || process.env.ALERT_EMAIL_TO?.trim() || "";
-  const rawThreshold = Number(settingsMap.get("perf_threshold_ms") || "2500");
-  const perfThresholdMs =
-    Number.isFinite(rawThreshold) && rawThreshold >= 200 ? rawThreshold : 2500;
+  const perfThresholdMs = normalizePerfThresholdMs(
+    settingsMap.get("perf_threshold_ms")
+  );
   const rawTimeout = Number(settingsMap.get("request_timeout_ms") || "10000");
   const requestTimeoutMs =
     Number.isFinite(rawTimeout) && rawTimeout >= 2000 ? rawTimeout : 10000;
@@ -822,18 +834,17 @@ export async function getPerfThresholdMs(): Promise<number> {
   await ensureSchema();
   if (getDbMode() === "local_json") {
     const store = readLocalStore();
-    return store.perfThresholdMs ?? 2500;
+    return normalizePerfThresholdMs(store.perfThresholdMs);
   }
   const res = await tursoExecute(
     `SELECT value FROM settings WHERE key = 'perf_threshold_ms' LIMIT 1`
   );
-  const raw = Number(res.rows[0]?.value || "2500");
-  return Number.isFinite(raw) && raw >= 200 ? raw : 2500;
+  return normalizePerfThresholdMs(res.rows[0]?.value);
 }
 
 export async function setPerfThresholdMs(ms: number): Promise<void> {
   await ensureSchema();
-  const clamped = Math.max(200, Math.min(30000, Math.round(ms)));
+  const clamped = normalizePerfThresholdMs(ms);
   if (getDbMode() === "local_json") {
     const store = readLocalStore();
     store.perfThresholdMs = clamped;

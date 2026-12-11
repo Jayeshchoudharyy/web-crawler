@@ -19,7 +19,7 @@ async function DashboardLoader() {
   let recentResults: CrawlResultRecord[] = [];
   let savedLists: SavedLinkList[] = [];
   let alertEmail = "";
-  let perfThresholdMs = 2500;
+  let perfThresholdMs = 3500;
   let requestTimeoutMs = 10000;
   let initialError: string | null = null;
 

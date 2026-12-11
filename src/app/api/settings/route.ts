@@ -3,6 +3,8 @@ import {
   getAlertEmail,
   getPerfThresholdMs,
   getRequestTimeoutMs,
+  MAX_PERF_THRESHOLD_MS,
+  MIN_PERF_THRESHOLD_MS,
   setAlertEmail,
   setPerfThresholdMs,
   setRequestTimeoutMs,
@@ -50,9 +52,15 @@ export async function POST(request: Request) {
 
     if (body.perfThresholdMs !== undefined) {
       const ms = Number(body.perfThresholdMs);
-      if (Number.isNaN(ms) || ms < 200 || ms > 30000) {
+      if (
+        Number.isNaN(ms) ||
+        ms < MIN_PERF_THRESHOLD_MS ||
+        ms > MAX_PERF_THRESHOLD_MS
+      ) {
         return NextResponse.json(
-          { error: "Slow threshold must be between 200ms and 30000ms." },
+          {
+            error: `Slow threshold must be between ${MIN_PERF_THRESHOLD_MS}ms and ${MAX_PERF_THRESHOLD_MS}ms.`,
+          },
           { status: 400 }
         );
       }
