@@ -632,8 +632,8 @@ async function auditButtons(
   };
 
   // Thank-You page validation:
-  // If at least ONE WhatsApp button/link is present on the page, return "WhatsApp link present" with NO error.
-  // Only give an error if NO WhatsApp link exists on the Thank-You page.
+  // - If at least ONE WhatsApp button/link is present, return "WhatsApp link present" with NO error.
+  // - If NO WhatsApp link exists on the page, return "none" cleanly with NO error.
   let whatsappCheckStatus: ButtonAudit["whatsappCheckStatus"] = "skipped";
   let whatsappMatchedLink: string | null = null;
   let whatsappLinksFound: Array<{ name: string; link: string }> = [];
@@ -643,7 +643,7 @@ async function auditButtons(
   if (isThankYouPage) {
     const whatsappButtons = linkedButtons.filter((b) => isWhatsappLink(b.link));
     if (whatsappButtons.length === 0) {
-      whatsappCheckStatus = "missing_whatsapp";
+      whatsappCheckStatus = "none";
     } else {
       whatsappLinksFound = whatsappButtons;
       whatsappButtonsCount = whatsappButtons.length;

@@ -42,7 +42,9 @@ export function buildCsvReport(results: CrawlResultRecord[]): string {
       isThankYou
         ? r.buttons.whatsappCheckStatus === "all_whatsapp"
           ? "WhatsApp link present"
-          : "No WhatsApp link found"
+          : r.buttons.whatsappCheckStatus === "none"
+            ? "No WhatsApp link (OK)"
+            : "WhatsApp check error"
         : "Skipped",
       mismatched,
       r.error_messages.join(" | "),

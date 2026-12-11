@@ -595,12 +595,16 @@ export function EmailReportsSection({
                           className={`font-semibold ${
                             r.buttons.whatsappCheckStatus === "all_whatsapp"
                               ? "text-[#10B981]"
-                              : "text-[#EF4444]"
+                              : r.buttons.whatsappCheckStatus === "none"
+                                ? "text-[var(--text-secondary)]"
+                                : "text-[#EF4444]"
                           }`}
                         >
                           {r.buttons.whatsappCheckStatus === "all_whatsapp"
                             ? `WhatsApp link present (${r.buttons.whatsappButtonsCount ?? 1})`
-                            : "No WhatsApp link found"}
+                            : r.buttons.whatsappCheckStatus === "none"
+                              ? "No WhatsApp link (OK)"
+                              : "WhatsApp check error"}
                         </span>
                       ) : r.buttons.paymentSameLinkStatus === "all_matched" ? (
                         <span className="font-semibold text-[#10B981]">
