@@ -6,6 +6,7 @@ import {
   CreditCard,
   Download,
   ExternalLink,
+  FileText,
   Link2,
   Play,
   Search,
@@ -13,6 +14,7 @@ import {
   Timer,
   XCircle,
 } from "lucide-react";
+import { buildCsvReport } from "@/lib/csv-report";
 import type { CrawlResultRecord, CrawlRunRecord } from "@/types/crawler";
 import { formatShortDate } from "./types";
 
@@ -24,6 +26,7 @@ interface ResultsSectionProps {
   crawlingTargetId: number | null;
   onSelectRun: (runId: number) => void;
   onRetestTarget: (targetId: number) => Promise<void>;
+  onOpenReports?: () => void;
 }
 
 export function ResultsSection({
@@ -34,6 +37,7 @@ export function ResultsSection({
   crawlingTargetId,
   onSelectRun,
   onRetestTarget,
+  onOpenReports,
 }: ResultsSectionProps) {
   const [filter, setFilter] = useState<"all" | "fail" | "pass" | "warning">(
     "all"
@@ -60,55 +64,24 @@ export function ResultsSection({
 
   const exportFile = (format: "csv" | "json") => {
     if (results.length === 0) return;
-    let content = "";
-    let mime = "application/json";
-    let ext = "json";
-
-    if (format === "json") {
-      content = JSON.stringify(results, null, 2);
-    } else {
-      mime = "text/csv";
-      ext = "csv";
-      const esc = (v: unknown) => `"${String(v ?? "").replace(/"/g, '""')}"`;
-      const headers = [
-        "Page Name",
-        "URL",
-        "Overall Status",
-        "Page Loaded",
-        "HTTP Status",
-        "Response ms",
-        "Payment Links Match",
-        "Matched Payment URL",
-        "Other Buttons Match",
-        "Matched Other URL",
-        "Errors",
-      ];
-      const rows = results.map((r) => [
-        r.target_name,
-        r.url,
-        r.overall_status,
-        r.page_loaded ? "Yes" : "No",
-        r.status_code ?? "ERR",
-        r.response_time_ms,
-        r.buttons.paymentSameLinkStatus ?? "none",
-        r.buttons.paymentMatchedLink ?? "",
-        r.buttons.sameLinkStatus,
-        r.buttons.matchedLink ?? "",
-        r.error_messages.join(" | "),
-      ]);
-      content = [headers, ...rows]
-        .map((row) => row.map(esc).join(","))
-        .join("\n");
-    }
-
-    const blob = new Blob([content], { type: mime });
+    const isJson = format === "json";
+    const content = isJson
+      ? JSON.stringify(results, null, 2)
+      : buildCsvReport(results);
+    const blob = new Blob([content], {
+      type: isJson ? "application/json" : "text/csv",
+    });
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
-    a.download = `webqa-run-${activeRun?.id ?? "latest"}.${ext}`;
+    a.download = `webqa-run-${activeRun?.id ?? "latest"}.${format}`;
     a.click();
     URL.revokeObjectURL(url);
   };
+
+  const htmlDownloadHref = activeRun
+    ? `/api/reports/download?runId=${activeRun.id}&format=html`
+    : "/api/reports/download?format=html";
 
   return (
     <div className="space-y-4 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4 shadow-2xs sm:p-6">
@@ -138,6 +111,15 @@ export function ResultsSection({
               ))}
             </select>
           )}
+          <a
+            href={htmlDownloadHref}
+            aria-disabled={results.length === 0}
+            className={`inline-flex items-center gap-1 rounded-lg bg-[#7047F5] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#8B5CF6] ${
+              results.length === 0 ? "pointer-events-none opacity-40" : ""
+            }`}
+          >
+            <Download className="h-3.5 w-3.5" /> HTML
+          </a>
           <button
             type="button"
             disabled={results.length === 0}
@@ -154,6 +136,15 @@ export function ResultsSection({
           >
             <Download className="h-3.5 w-3.5" /> JSON
           </button>
+          {onOpenReports && (
+            <button
+              type="button"
+              onClick={onOpenReports}
+              className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface-secondary)] px-3 py-1.5 text-xs font-semibold text-[var(--text-primary)] hover:border-[#7047F5]/50 cursor-pointer"
+            >
+              <FileText className="h-3.5 w-3.5 text-[#7047F5]" /> Full Report
+            </button>
+          )}
         </div>
       </div>
 

@@ -272,7 +272,7 @@ export function CrawlerDashboard({
       label: "Scheduled Automation",
       icon: CalendarClock,
     },
-    { id: "reports", label: "Email Reports", icon: Mail },
+    { id: "reports", label: "Reports & Email", icon: Mail },
     { id: "settings", label: "Settings", icon: Settings },
   ];
 
@@ -577,6 +577,7 @@ export function CrawlerDashboard({
             crawlingTargetId={crawlingTargetId}
             onSelectRun={(id) => refreshData(id)}
             onRetestTarget={(id) => handleRunCrawl(id)}
+            onOpenReports={() => setActiveSection("reports")}
           />
         )}
 
@@ -613,7 +614,10 @@ export function CrawlerDashboard({
           <EmailReportsSection
             alertEmail={alertEmail}
             emailProvider={emailProvider}
+            runs={runs}
             activeRun={activeRun}
+            results={results}
+            onSelectRun={(id) => refreshData(id)}
             onSaveEmail={handleSaveEmail}
             onBanner={setBanner}
           />
@@ -642,7 +646,7 @@ export function CrawlerDashboard({
             { id: "websites", label: "URLs", icon: Globe },
             { id: "results", label: "Results", icon: ClipboardCheck },
             { id: "links", label: "Links", icon: Link2 },
-            { id: "reports", label: "Email", icon: Mail },
+            { id: "reports", label: "Reports", icon: Mail },
           ] as const
         ).map((m) => {
           const Icon = m.icon;
