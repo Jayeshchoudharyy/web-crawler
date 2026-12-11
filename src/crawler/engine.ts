@@ -126,6 +126,102 @@ async function readBodyWithByteLimit(
   return Buffer.concat(chunks, received).toString("utf8");
 }
 
+const DEFAULT_MAX_RETRIES = 3;
+const PRIMARY_RETRY_BASE_MS = 750;
+const PRIMARY_RETRY_MAX_MS = 6000;
+const LINK_RETRY_BASE_MS = 400;
+const LINK_RETRY_MAX_MS = 2500;
+
+const RETRYABLE_HTTP_STATUSES = new Set([
+  408, // Request Timeout
+  425, // Too Early
+  429, // Too Many Requests
+  500, // Internal Server Error
+  502, // Bad Gateway
+  503, // Service Unavailable
+  504, // Gateway Timeout
+  520, // Cloudflare Unknown Error
+  521, // Cloudflare Web Server Down
+  522, // Cloudflare Connection Timed Out
+  523, // Cloudflare Origin Unreachable
+  524, // Cloudflare Timeout Occurred
+  525, // Cloudflare SSL Handshake Failed
+  526, // Cloudflare Invalid SSL Certificate
+]);
+
+function isRetryableHttpStatus(statusCode: number): boolean {
+  return RETRYABLE_HTTP_STATUSES.has(statusCode);
+}
+
+function parseRetryAfterMs(
+  headerVal: string | null,
+  maxCapMs: number
+): number | null {
+  if (!headerVal) return null;
+  const trimmed = headerVal.trim();
+  if (!trimmed) return null;
+
+  const seconds = Number(trimmed);
+  if (Number.isFinite(seconds) && seconds >= 0) {
+    return Math.min(maxCapMs, Math.max(250, Math.round(seconds * 1000)));
+  }
+
+  const parsedDate = Date.parse(trimmed);
+  if (!Number.isNaN(parsedDate)) {
+    const deltaMs = parsedDate - Date.now();
+    if (deltaMs > 0) {
+      return Math.min(maxCapMs, Math.max(250, Math.round(deltaMs)));
+    }
+  }
+
+  return null;
+}
+
+/**
+ * Computes Exponential Backoff with Full Jitter (`random(0, min(cap, base * 2^retryIndex))`),
+ * honoring `Retry-After` headers while respecting remaining serverless execution budget.
+ * Returns `null` if insufficient job time remains for another request attempt.
+ */
+function computeFullJitterBackoffMs(
+  retryIndex: number,
+  baseMs: number,
+  maxCapMs: number,
+  retryAfterHeader: string | null,
+  remainingJobMs?: number
+): number | null {
+  const expCeiling = Math.min(maxCapMs, baseMs * Math.pow(2, retryIndex));
+  const fullJitter = Math.max(250, Math.round(Math.random() * expCeiling));
+  const retryAfterMs = parseRetryAfterMs(retryAfterHeader, maxCapMs);
+  let delayMs =
+    retryAfterMs !== null ? Math.max(fullJitter, retryAfterMs) : fullJitter;
+
+  if (remainingJobMs !== undefined) {
+    // Keep at least 1.5s headroom so the retry attempt can actually run before deadline.
+    const availableForSleep = remainingJobMs - 1500;
+    if (availableForSleep < 250) return null;
+    delayMs = Math.min(delayMs, availableForSleep);
+  }
+
+  return delayMs;
+}
+
+function sleepWithSignal(ms: number, signal?: AbortSignal): Promise<boolean> {
+  if (signal?.aborted) return Promise.resolve(false);
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => {
+      if (signal) signal.removeEventListener("abort", onAbort);
+      resolve(true);
+    }, ms);
+    const onAbort = () => {
+      clearTimeout(timer);
+      resolve(false);
+    };
+    if (signal) {
+      signal.addEventListener("abort", onAbort, { once: true });
+    }
+  });
+}
+
 function formatTimeoutOrNetworkError(
   err: unknown,
   timeoutMs: number
@@ -144,78 +240,137 @@ function checkUrlReachabilityCached(
   cache: Map<string, Promise<ReachabilityResult>>,
   timeoutMs = 3500,
   needBody = false,
-  jobSignal?: AbortSignal
+  jobSignal?: AbortSignal,
+  jobDeadlineAtMs?: number
 ): Promise<ReachabilityResult> {
   const cacheKey = `${needBody ? "B" : "H"}:${url}`;
   const existing = cache.get(cacheKey) || (!needBody ? cache.get(`B:${url}`) : undefined);
   if (existing) return existing;
 
   const promise = (async (): Promise<ReachabilityResult> => {
-    const startMs = Date.now();
-    try {
-      // Fast HEAD probe first when only status/availability is needed
-      if (!needBody) {
-        try {
-          const headRes = await fetch(url, {
-            method: "HEAD",
-            redirect: "follow",
-            signal: buildCombinedSignal(timeoutMs, jobSignal),
-            headers: { "User-Agent": USER_AGENT },
-          });
-          await headRes.body?.cancel().catch(() => {});
-          if (headRes.status >= 200 && headRes.status < 400) {
-            return {
-              statusCode: headRes.status,
-              ok: true,
-              bodySnippet: "",
-              durationMs: Date.now() - startMs,
-              error: null,
-            };
+    const maxAttempts = 1 + DEFAULT_MAX_RETRIES;
+
+    for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+      const startMs = Date.now();
+      try {
+        // Fast HEAD probe first when only status/availability is needed
+        if (!needBody) {
+          try {
+            const headRes = await fetch(url, {
+              method: "HEAD",
+              redirect: "follow",
+              signal: buildCombinedSignal(timeoutMs, jobSignal),
+              headers: { "User-Agent": USER_AGENT },
+            });
+            await headRes.body?.cancel().catch(() => {});
+            if (headRes.status >= 200 && headRes.status < 400) {
+              return {
+                statusCode: headRes.status,
+                ok: true,
+                bodySnippet: "",
+                durationMs: Date.now() - startMs,
+                error: null,
+              };
+            }
+          } catch {
+            // Fall through to GET probe if HEAD is blocked/rejected by server
           }
-        } catch {
-          // Fall through to GET probe if HEAD is blocked/rejected by server
         }
-      }
 
-      const res = await fetch(url, {
-        method: "GET",
-        redirect: "follow",
-        signal: buildCombinedSignal(timeoutMs, jobSignal),
-        headers: {
-          "User-Agent": USER_AGENT,
-          Accept: "text/html,application/xhtml+xml,*/*;q=0.8",
-        },
-      });
+        const res = await fetch(url, {
+          method: "GET",
+          redirect: "follow",
+          signal: buildCombinedSignal(timeoutMs, jobSignal),
+          headers: {
+            "User-Agent": USER_AGENT,
+            Accept: "text/html,application/xhtml+xml,*/*;q=0.8",
+          },
+        });
 
-      if (!needBody || !res.ok) {
-        // Release socket immediately without buffering full response body
-        await res.body?.cancel().catch(() => {});
+        if (!res.ok) {
+          await res.body?.cancel().catch(() => {});
+          if (
+            isRetryableHttpStatus(res.status) &&
+            attempt < maxAttempts &&
+            !jobSignal?.aborted
+          ) {
+            const retryDelayMs = computeFullJitterBackoffMs(
+              attempt - 1,
+              LINK_RETRY_BASE_MS,
+              LINK_RETRY_MAX_MS,
+              res.headers.get("retry-after"),
+              jobDeadlineAtMs !== undefined ? jobDeadlineAtMs - Date.now() : undefined
+            );
+            if (retryDelayMs !== null && (await sleepWithSignal(retryDelayMs, jobSignal))) {
+              continue;
+            }
+          }
+          const retryNote =
+            attempt > 1
+              ? ` (after ${attempt - 1} ${attempt - 1 === 1 ? "retry" : "retries"})`
+              : "";
+          return {
+            statusCode: res.status,
+            ok: false,
+            bodySnippet: "",
+            durationMs: Date.now() - startMs,
+            error: `${describeHttpStatus(res.status)}${retryNote}`,
+          };
+        }
+
+        if (!needBody) {
+          await res.body?.cancel().catch(() => {});
+          return {
+            statusCode: res.status,
+            ok: true,
+            bodySnippet: "",
+            durationMs: Date.now() - startMs,
+            error: null,
+          };
+        }
+
+        const text = await readBodyWithByteLimit(res, 64 * 1024);
         return {
           statusCode: res.status,
-          ok: res.status >= 200 && res.status < 400,
+          ok: true,
+          bodySnippet: text.slice(0, 16000).toLowerCase(),
+          durationMs: Date.now() - startMs,
+          error: null,
+        };
+      } catch (err) {
+        if (attempt < maxAttempts && !jobSignal?.aborted) {
+          const retryDelayMs = computeFullJitterBackoffMs(
+            attempt - 1,
+            LINK_RETRY_BASE_MS,
+            LINK_RETRY_MAX_MS,
+            null,
+            jobDeadlineAtMs !== undefined ? jobDeadlineAtMs - Date.now() : undefined
+          );
+          if (retryDelayMs !== null && (await sleepWithSignal(retryDelayMs, jobSignal))) {
+            continue;
+          }
+        }
+        const retryNote =
+          attempt > 1
+            ? ` (after ${attempt - 1} ${attempt - 1 === 1 ? "retry" : "retries"})`
+            : "";
+        return {
+          statusCode: null,
+          ok: false,
           bodySnippet: "",
           durationMs: Date.now() - startMs,
-          error: res.ok ? null : describeHttpStatus(res.status),
+          error: `${formatTimeoutOrNetworkError(err, timeoutMs)}${retryNote}`,
         };
       }
-
-      const text = await readBodyWithByteLimit(res, 64 * 1024);
-      return {
-        statusCode: res.status,
-        ok: res.status >= 200 && res.status < 400,
-        bodySnippet: text.slice(0, 16000).toLowerCase(),
-        durationMs: Date.now() - startMs,
-        error: null,
-      };
-    } catch (err) {
-      return {
-        statusCode: null,
-        ok: false,
-        bodySnippet: "",
-        durationMs: Date.now() - startMs,
-        error: formatTimeoutOrNetworkError(err, timeoutMs),
-      };
     }
+
+    return {
+      statusCode: null,
+      ok: false,
+      bodySnippet: "",
+      durationMs: 0,
+      error: "Unexpected retry loop exit",
+    };
   })();
 
   cache.set(cacheKey, promise);
@@ -906,10 +1061,11 @@ async function crawlSingleTarget(
   urlCache: Map<string, Promise<ReachabilityResult>>,
   perfThresholdMs: number,
   requestTimeoutMs: number,
-  jobSignal: AbortSignal
+  jobSignal: AbortSignal,
+  jobDeadlineAtMs = Date.now() + 48000
 ): Promise<Omit<CrawlResultRecord, "id" | "checked_at">> {
   const expectedSet = parseExpectedStatuses(target.expected_statuses);
-  const maxAttempts = 2;
+  const maxAttempts = 1 + DEFAULT_MAX_RETRIES;
 
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
     const startMs = Date.now();
@@ -930,6 +1086,26 @@ async function crawlSingleTarget(
       const statusCode = response.status;
       const finalUrl = response.url || target.url;
       const expectedOk = expectedSet.has(statusCode);
+
+      if (
+        !expectedOk &&
+        isRetryableHttpStatus(statusCode) &&
+        attempt < maxAttempts &&
+        !jobSignal.aborted
+      ) {
+        await response.body?.cancel().catch(() => {});
+        const retryDelayMs = computeFullJitterBackoffMs(
+          attempt - 1,
+          PRIMARY_RETRY_BASE_MS,
+          PRIMARY_RETRY_MAX_MS,
+          response.headers.get("retry-after"),
+          jobDeadlineAtMs - Date.now()
+        );
+        if (retryDelayMs !== null && (await sleepWithSignal(retryDelayMs, jobSignal))) {
+          continue;
+        }
+      }
+
       const pageLoaded = statusCode < 400;
       const contentType = response.headers.get("content-type") || "";
       const maybeHtml =
@@ -949,8 +1125,12 @@ async function crawlSingleTarget(
 
       const errorMessages: string[] = [];
       if (!expectedOk) {
+        const retrySuffix =
+          attempt > 1
+            ? ` (failed after ${attempt - 1} ${attempt - 1 === 1 ? "retry" : "retries"})`
+            : "";
         errorMessages.push(
-          `Expected HTTP [${target.expected_statuses}] but got ${describeHttpStatus(statusCode)}`
+          `Expected HTTP [${target.expected_statuses}] but got ${describeHttpStatus(statusCode)}${retrySuffix}`
         );
       }
 
@@ -1406,10 +1586,22 @@ async function crawlSingleTarget(
       };
     } catch (err) {
       if (attempt < maxAttempts && !jobSignal.aborted) {
-        await new Promise((r) => setTimeout(r, 350 * attempt));
-        continue;
+        const retryDelayMs = computeFullJitterBackoffMs(
+          attempt - 1,
+          PRIMARY_RETRY_BASE_MS,
+          PRIMARY_RETRY_MAX_MS,
+          null,
+          jobDeadlineAtMs - Date.now()
+        );
+        if (retryDelayMs !== null && (await sleepWithSignal(retryDelayMs, jobSignal))) {
+          continue;
+        }
       }
       const errText = formatTimeoutOrNetworkError(err, requestTimeoutMs);
+      const retrySuffix =
+        attempt > 1
+          ? ` (after ${attempt - 1} ${attempt - 1 === 1 ? "retry" : "retries"})`
+          : "";
       return {
         run_id: runId,
         target_id: target.id,
@@ -1471,7 +1663,7 @@ async function crawlSingleTarget(
           clsScore: null,
           slowRequests: [],
         },
-        error_messages: [`Page failed to load: ${errText}`],
+        error_messages: [`Page failed to load: ${errText}${retrySuffix}`],
       };
     }
   }
@@ -1511,7 +1703,9 @@ export async function runFullCrawl(
     getRequestTimeoutMs(),
   ]);
   const runId = await createCrawlRun(triggerSource, targets.length);
-  const jobDeadlineSignal = AbortSignal.timeout(48000);
+  const jobDeadlineMs = 48000;
+  const jobDeadlineAtMs = Date.now() + jobDeadlineMs;
+  const jobDeadlineSignal = AbortSignal.timeout(jobDeadlineMs);
 
   const orderedResults: Array<Omit<CrawlResultRecord, "id" | "checked_at">> =
     new Array(targets.length);
@@ -1533,7 +1727,8 @@ export async function runFullCrawl(
           urlCache,
           perfThresholdMs,
           requestTimeoutMs,
-          jobDeadlineSignal
+          jobDeadlineSignal,
+          jobDeadlineAtMs
         );
       }
     };
