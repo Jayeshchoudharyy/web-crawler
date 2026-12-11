@@ -322,10 +322,10 @@ export function ResultsSection({
                           }`}
                         >
                           {r.buttons.whatsappCheckStatus === "all_whatsapp"
-                            ? `All ${r.buttons.whatsappButtonsCount ?? 0} WhatsApp link(s) open properly`
+                            ? `All ${r.buttons.whatsappButtonsCount ?? 0} button(s) match WhatsApp link`
                             : r.buttons.whatsappCheckStatus === "none"
                               ? "No WhatsApp link on page (OK)"
-                              : `${r.buttons.whatsappMismatchedButtons?.length ?? 0} WhatsApp link(s) not opening`}
+                              : `${r.buttons.whatsappMismatchedButtons?.length ?? 0} button(s) mismatched / not opening`}
                         </p>
                       </>
                     ) : (

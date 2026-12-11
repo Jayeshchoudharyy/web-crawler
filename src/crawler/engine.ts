@@ -514,8 +514,8 @@ async function auditButtons(
   };
 
   // Thank-You page validation:
-  // If no WhatsApp link is present on the page, give NO error.
-  // Only when button(s) contain a WhatsApp link, verify each WhatsApp link opens properly.
+  // If NO WhatsApp link is present on the page, give NO error.
+  // Only when WhatsApp link(s) ARE present, verify all linked buttons match that same WhatsApp link AND open properly.
   let whatsappCheckStatus: ButtonAudit["whatsappCheckStatus"] = "skipped";
   const whatsappMismatchedButtons: MismatchedButton[] = [];
   let whatsappButtonsCount = 0;
@@ -525,18 +525,15 @@ async function auditButtons(
     if (whatsappButtons.length === 0) {
       whatsappCheckStatus = "none";
     } else {
-      const expectedTyLink = target.expected_button_link?.trim()
-        ? (() => {
-            try {
-              return normalizeLinkForComparison(
-                target.expected_button_link.trim(),
-                baseUrl
-              );
-            } catch {
-              return target.expected_button_link.trim();
-            }
-          })()
-        : null;
+      const expectedOverride =
+        target.expected_button_link?.trim() &&
+        isWhatsappLink(target.expected_button_link.trim())
+          ? target.expected_button_link.trim()
+          : null;
+      const expectedWaLink = findReferenceLink(
+        whatsappButtons,
+        expectedOverride
+      );
 
       const uniqueWaUrls = Array.from(
         new Set(whatsappButtons.map((b) => b.link))
@@ -551,20 +548,21 @@ async function auditButtons(
         })
       );
 
-      for (const btn of whatsappButtons) {
-        const probe = waChecks.get(btn.link);
-        const matchesOverride = expectedTyLink
-          ? btn.link === expectedTyLink
-          : true;
-        if (probe?.ok && matchesOverride) {
-          whatsappButtonsCount++;
-        } else {
-          const reason = !matchesOverride
-            ? `Expected ${expectedTyLink}`
-            : probe?.reason || "Not opening properly";
+      for (const btn of linkedButtons) {
+        if (btn.link !== expectedWaLink) {
           whatsappMismatchedButtons.push({
             name: btn.name,
-            link: `${btn.link} (${reason})`,
+            link: `${btn.link} (mismatched — expected ${expectedWaLink})`,
+          });
+          continue;
+        }
+        const probe = waChecks.get(btn.link);
+        if (probe?.ok) {
+          whatsappButtonsCount++;
+        } else {
+          whatsappMismatchedButtons.push({
+            name: btn.name,
+            link: `${btn.link} (${probe?.reason || "not opening properly"})`,
           });
         }
       }
@@ -1352,7 +1350,7 @@ async function crawlSingleTarget(
             .map((m) => `"${m.name}" -> ${m.link}`)
             .join("; ");
           errorMessages.push(
-            `Thank-You WhatsApp link not opening properly (false button(s): ${details})`
+            `Thank-You WhatsApp button mismatch/error (false button(s): ${details})`
           );
         }
 

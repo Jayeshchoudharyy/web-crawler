@@ -601,10 +601,10 @@ export function EmailReportsSection({
                           }`}
                         >
                           {r.buttons.whatsappCheckStatus === "all_whatsapp"
-                            ? `WhatsApp OK (${r.buttons.whatsappButtonsCount ?? 0} link(s) open)`
+                            ? `WhatsApp OK (${r.buttons.whatsappButtonsCount ?? 0} matched)`
                             : r.buttons.whatsappCheckStatus === "none"
                               ? "No WhatsApp link (OK)"
-                              : "WhatsApp Link Not Opening"}
+                              : "WhatsApp Mismatch / Not Opening"}
                         </span>
                       ) : r.buttons.paymentSameLinkStatus === "all_matched" ? (
                         <span className="font-semibold text-[#10B981]">

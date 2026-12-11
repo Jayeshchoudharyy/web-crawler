@@ -94,11 +94,11 @@ export function LinkMonitoringSection({
                       <CheckCircle2 className="h-3.5 w-3.5" />
                     ) : null}
                     {r.buttons.whatsappCheckStatus === "missing_whatsapp"
-                      ? `WhatsApp Link Not Opening (${r.buttons.whatsappMismatchedButtons?.length ?? 0})`
+                      ? `WhatsApp Mismatch / Failed (${r.buttons.whatsappMismatchedButtons?.length ?? 0})`
                       : r.buttons.whatsappCheckStatus === "none"
                         ? "No WhatsApp Link (OK)"
                         : r.buttons.whatsappCheckStatus === "all_whatsapp"
-                          ? `WhatsApp Links Open OK (${r.buttons.whatsappButtonsCount ?? 0})`
+                          ? `WhatsApp Links Match (${r.buttons.whatsappButtonsCount ?? 0})`
                           : r.buttons.paymentSameLinkStatus === "mismatched"
                             ? `Payment Mismatch (${r.buttons.paymentMismatchedButtons?.length ?? 0})`
                             : r.buttons.sameLinkStatus === "mismatched"
