@@ -382,33 +382,32 @@ export function OverviewSection({
         })}
       </div>
 
-      {/* Code Analysis Errors & Diagnostics on Overview */}
+      {/* Code Analysis Bugs & Fixes on Overview */}
       {hasCrawlData && (() => {
         const analyzed = results.filter((r) => Boolean(r.meta.codeAnalysis));
+        const getBugs = (r: CrawlResultRecord) =>
+          (r.meta.codeAnalysis?.issues || []).filter(
+            (iss) => iss.severity !== "info"
+          );
         const pagesWithErrors = analyzed
-          .filter((r) => (r.meta.codeAnalysis?.totalIssues ?? 0) > 0)
+          .filter((r) => getBugs(r).length > 0)
           .sort((a, b) => {
-            const cDiff =
-              (b.meta.codeAnalysis?.criticalCount ?? 0) -
-              (a.meta.codeAnalysis?.criticalCount ?? 0);
-            if (cDiff !== 0) return cDiff;
-            return (
-              (b.meta.codeAnalysis?.totalIssues ?? 0) -
-              (a.meta.codeAnalysis?.totalIssues ?? 0)
-            );
+            const aCrit = getBugs(a).filter((i) => i.severity === "critical").length;
+            const bCrit = getBugs(b).filter((i) => i.severity === "critical").length;
+            if (bCrit !== aCrit) return bCrit - aCrit;
+            return getBugs(b).length - getBugs(a).length;
           });
         const totalCritical = analyzed.reduce(
-          (s, r) => s + (r.meta.codeAnalysis?.criticalCount ?? 0),
+          (s, r) =>
+            s + getBugs(r).filter((i) => i.severity === "critical").length,
           0
         );
         const totalWarnings = analyzed.reduce(
-          (s, r) => s + (r.meta.codeAnalysis?.warningCount ?? 0),
+          (s, r) =>
+            s + getBugs(r).filter((i) => i.severity === "warning").length,
           0
         );
-        const totalIss = analyzed.reduce(
-          (s, r) => s + (r.meta.codeAnalysis?.totalIssues ?? 0),
-          0
-        );
+        const totalIss = totalCritical + totalWarnings;
         const avgCodeScore =
           analyzed.length > 0
             ? Math.round(
@@ -470,11 +469,15 @@ export function OverviewSection({
               <div className="space-y-3 border-t border-[var(--border-subtle)] pt-4">
                 {pagesWithErrors.map((r, idx) => {
                   const ca = r.meta.codeAnalysis!;
+                  const bugIssues = getBugs(r);
+                  const bugCritCount = bugIssues.filter(
+                    (i) => i.severity === "critical"
+                  ).length;
                   const pageKey = `${r.target_id}-${idx}`;
                   const showAll = Boolean(expandedPages[pageKey]);
                   const visibleIssues = showAll
-                    ? ca.issues
-                    : ca.issues.slice(0, 2);
+                    ? bugIssues
+                    : bugIssues.slice(0, 2);
 
                   return (
                     <div
@@ -489,13 +492,13 @@ export function OverviewSection({
                             </span>
                             <span
                               className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
-                                ca.criticalCount > 0
+                                bugCritCount > 0
                                   ? "bg-[#EF4444]/15 text-[#EF4444]"
                                   : "bg-[#F59E0B]/15 text-[#F59E0B]"
                               }`}
                             >
-                              Code Score: {ca.score}/100 • {ca.totalIssues}{" "}
-                              issue(s)
+                              Code Score: {ca.score}/100 • {bugIssues.length}{" "}
+                              bug(s)
                             </span>
                           </div>
                           <a
@@ -509,7 +512,7 @@ export function OverviewSection({
                           </a>
                         </div>
                         <div className="flex shrink-0 flex-wrap items-center gap-2">
-                          {ca.issues.length > 2 && (
+                          {bugIssues.length > 2 && (
                             <button
                               type="button"
                               onClick={() =>
@@ -526,7 +529,7 @@ export function OverviewSection({
                                 </>
                               ) : (
                                 <>
-                                  Show All {ca.issues.length}{" "}
+                                  Show All {bugIssues.length}{" "}
                                   <ChevronDown className="h-3 w-3" />
                                 </>
                               )}

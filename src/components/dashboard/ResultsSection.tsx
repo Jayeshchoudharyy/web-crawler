@@ -203,6 +203,12 @@ export function ResultsSection({
               Math.round((r.response_time_ms / perfThresholdMs) * 100)
             );
             const isSlow = r.response_time_ms > perfThresholdMs;
+            const codeBugs = (r.meta.codeAnalysis?.issues || []).filter(
+              (i) => i.severity !== "info"
+            );
+            const codeCritCount = codeBugs.filter(
+              (i) => i.severity === "critical"
+            ).length;
 
             return (
               <div
@@ -277,7 +283,7 @@ export function ResultsSection({
                       >
                         <Code2 className="h-3 w-3 text-[#7047F5]" />
                         {r.meta.codeAnalysis
-                          ? `Inspect Code (${r.meta.codeAnalysis.totalIssues})`
+                          ? `Inspect Code (${codeBugs.length})`
                           : "Inspect Code"}
                       </button>
                     )}
@@ -438,28 +444,27 @@ export function ResultsSection({
                       <div className="mt-1 flex items-center justify-between gap-2 text-[11px]">
                         <span
                           className={`font-semibold ${
-                            r.meta.codeAnalysis.criticalCount > 0
+                            codeCritCount > 0
                               ? "text-[#EF4444]"
-                              : r.meta.codeAnalysis.totalIssues > 0
+                              : codeBugs.length > 0
                                 ? "text-[#F59E0B]"
                                 : "text-[#10B981]"
                           }`}
                         >
                           Code: {r.meta.codeAnalysis.score}/100
-                          {r.meta.codeAnalysis.totalIssues > 0
-                            ? ` • ${r.meta.codeAnalysis.totalIssues} issue(s)`
+                          {codeBugs.length > 0
+                            ? ` • ${codeBugs.length} bug(s)`
                             : " • Clean"}
                         </span>
-                        {onOpenCodeAnalysis &&
-                          r.meta.codeAnalysis.totalIssues > 0 && (
-                            <button
-                              type="button"
-                              onClick={() => onOpenCodeAnalysis(r.url)}
-                              className="font-semibold text-[#7047F5] hover:underline cursor-pointer"
-                            >
-                              View Fixes →
-                            </button>
-                          )}
+                        {onOpenCodeAnalysis && codeBugs.length > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => onOpenCodeAnalysis(r.url)}
+                            className="font-semibold text-[#7047F5] hover:underline cursor-pointer"
+                          >
+                            View Fixes →
+                          </button>
+                        )}
                       </div>
                     )}
                   </div>

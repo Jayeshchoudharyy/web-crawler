@@ -198,13 +198,13 @@ export function CodeAnalysisSection({
 
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState<"all" | "errors" | "clean">(
-    "all"
+    "errors"
   );
   const [categoryFilter, setCategoryFilter] = useState<
     CodeIssueCategory | "all"
   >("all");
   const [severityFilter, setSeverityFilter] = useState<
-    "all" | "critical" | "warning" | "info"
+    "all" | "critical" | "warning"
   >("all");
   const [expandedKeys, setExpandedKeys] = useState<Record<string, boolean>>({});
   const [copiedId, setCopiedId] = useState<string | null>(null);
@@ -309,19 +309,25 @@ export function CodeAnalysisSection({
     return list;
   }, [customUrls, initialUrl, liveMap, results, targets]);
 
+  const getBugIssues = (ca: CodeAnalysisAudit | null) =>
+    (ca?.issues || []).filter((iss) => iss.severity !== "info");
+
   const analyzedEntries = entries.filter((e) => e.codeAnalysis !== null);
   const cleanCount = analyzedEntries.filter(
-    (e) => (e.codeAnalysis?.totalIssues ?? 0) === 0
+    (e) => getBugIssues(e.codeAnalysis).length === 0
   ).length;
   const totalCritical = analyzedEntries.reduce(
-    (s, e) => s + (e.codeAnalysis?.criticalCount ?? 0),
-    0
-  );
-  const totalWarningsAndInfo = analyzedEntries.reduce(
     (s, e) =>
       s +
-      (e.codeAnalysis?.warningCount ?? 0) +
-      (e.codeAnalysis?.infoCount ?? 0),
+      getBugIssues(e.codeAnalysis).filter((i) => i.severity === "critical")
+        .length,
+    0
+  );
+  const totalWarnings = analyzedEntries.reduce(
+    (s, e) =>
+      s +
+      getBugIssues(e.codeAnalysis).filter((i) => i.severity === "warning")
+        .length,
     0
   );
   const avgScore =
@@ -338,15 +344,18 @@ export function CodeAnalysisSection({
     const q = search.trim().toLowerCase();
     return entries.filter((entry) => {
       const ca = entry.codeAnalysis;
-      if (statusFilter === "errors" && (!ca || ca.totalIssues === 0)) {
+      const bugIssues = (ca?.issues || []).filter(
+        (iss) => iss.severity !== "info"
+      );
+      if (statusFilter === "errors" && (!ca || bugIssues.length === 0)) {
         return false;
       }
-      if (statusFilter === "clean" && (!ca || ca.totalIssues > 0)) {
+      if (statusFilter === "clean" && (!ca || bugIssues.length > 0)) {
         return false;
       }
 
       if (ca && (categoryFilter !== "all" || severityFilter !== "all")) {
-        const hasMatch = ca.issues.some((iss) => {
+        const hasMatch = bugIssues.some((iss) => {
           const catOk =
             categoryFilter === "all" || iss.category === categoryFilter;
           const sevOk =
@@ -360,13 +369,12 @@ export function CodeAnalysisSection({
       const headerMatch =
         entry.name.toLowerCase().includes(q) ||
         entry.url.toLowerCase().includes(q);
-      const issueMatch =
-        ca?.issues.some(
-          (i) =>
-            i.title.toLowerCase().includes(q) ||
-            i.brokenCode.toLowerCase().includes(q) ||
-            i.reason.toLowerCase().includes(q)
-        ) ?? false;
+      const issueMatch = bugIssues.some(
+        (i) =>
+          i.title.toLowerCase().includes(q) ||
+          i.brokenCode.toLowerCase().includes(q) ||
+          i.reason.toLowerCase().includes(q)
+      );
       return headerMatch || issueMatch;
     });
   }, [entries, search, statusFilter, categoryFilter, severityFilter]);
@@ -496,7 +504,7 @@ export function CodeAnalysisSection({
         </div>
         <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4">
           <p className="text-[11px] text-[var(--text-secondary)]">
-            Clean Pages (0 Issues)
+            Clean Pages (0 Bugs)
           </p>
           <p className="mt-1 text-xl font-bold text-[#10B981]">
             {analyzedEntries.length > 0 ? cleanCount : "—"}
@@ -504,7 +512,7 @@ export function CodeAnalysisSection({
         </div>
         <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4">
           <p className="text-[11px] text-[var(--text-secondary)]">
-            Critical Code Errors
+            Critical Code Bugs
           </p>
           <p className="mt-1 text-xl font-bold text-[#EF4444]">
             {analyzedEntries.length > 0 ? totalCritical : "—"}
@@ -512,10 +520,10 @@ export function CodeAnalysisSection({
         </div>
         <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4">
           <p className="text-[11px] text-[var(--text-secondary)]">
-            Warnings &amp; Notices
+            Warning Bugs
           </p>
           <p className="mt-1 text-xl font-bold text-[#F59E0B]">
-            {analyzedEntries.length > 0 ? totalWarningsAndInfo : "—"}
+            {analyzedEntries.length > 0 ? totalWarnings : "—"}
           </p>
         </div>
         <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4">
@@ -548,8 +556,8 @@ export function CodeAnalysisSection({
             }
             className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface-secondary)] px-3 py-2 text-xs text-[var(--text-primary)]"
           >
-            <option value="all">All Statuses</option>
-            <option value="errors">Errors Found</option>
+            <option value="errors">Bugs Found Only</option>
+            <option value="all">All Pages</option>
             <option value="clean">Clean Only</option>
           </select>
           <select
@@ -569,15 +577,14 @@ export function CodeAnalysisSection({
             value={severityFilter}
             onChange={(e) =>
               setSeverityFilter(
-                e.target.value as "all" | "critical" | "warning" | "info"
+                e.target.value as "all" | "critical" | "warning"
               )
             }
             className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface-secondary)] px-3 py-2 text-xs text-[var(--text-primary)]"
           >
-            <option value="all">All Severities</option>
-            <option value="critical">Critical Only</option>
-            <option value="warning">Warning Only</option>
-            <option value="info">Info Only</option>
+            <option value="all">All Bug Severities</option>
+            <option value="critical">Critical Bugs</option>
+            <option value="warning">Warning Bugs</option>
           </select>
         </div>
       </div>
@@ -585,20 +592,34 @@ export function CodeAnalysisSection({
       {/* Results List */}
       {filteredEntries.length === 0 ? (
         <div className="rounded-2xl border border-dashed border-[var(--border-subtle)] bg-[var(--bg-surface)] p-10 text-center">
-          <Code2 className="mx-auto h-8 w-8 text-[var(--text-secondary)] opacity-60" />
-          <p className="mt-2 text-sm font-semibold text-[var(--text-primary)]">
-            No matching pages found
-          </p>
-          <p className="mt-1 text-xs text-[var(--text-secondary)]">
-            Paste any URL above to run an instant live code audit, or run a
-            full crawl to analyze every monitored page.
-          </p>
+          {statusFilter === "errors" && analyzedEntries.length > 0 ? (
+            <>
+              <CheckCircle2 className="mx-auto h-8 w-8 text-[#10B981]" />
+              <p className="mt-2 text-sm font-semibold text-[#10B981]">
+                No code bugs found across {analyzedEntries.length} analyzed page(s)
+              </p>
+              <p className="mt-1 text-xs text-[var(--text-secondary)]">
+                Switch filter to &quot;All Pages&quot; if you want to inspect clean page stats, or paste a URL above to test live.
+              </p>
+            </>
+          ) : (
+            <>
+              <Code2 className="mx-auto h-8 w-8 text-[var(--text-secondary)] opacity-60" />
+              <p className="mt-2 text-sm font-semibold text-[var(--text-primary)]">
+                No matching code bugs found
+              </p>
+              <p className="mt-1 text-xs text-[var(--text-secondary)]">
+                Paste any URL above to run an instant live bug scan, or run a
+                full crawl to scan every monitored page.
+              </p>
+            </>
+          )}
         </div>
       ) : (
         <div className="space-y-4">
           {filteredEntries.map((entry) => {
             const ca = entry.codeAnalysis;
-            const matchingIssues = (ca?.issues || []).filter((iss) => {
+            const matchingIssues = getBugIssues(ca).filter((iss) => {
               const catOk =
                 categoryFilter === "all" || iss.category === categoryFilter;
               const sevOk =
@@ -609,7 +630,7 @@ export function CodeAnalysisSection({
             const defaultExpanded =
               entry.url === initialUrl ||
               entry.isLive ||
-              (ca ? ca.criticalCount > 0 || ca.totalIssues > 0 : false);
+              matchingIssues.length > 0;
             const isExpanded =
               expandedKeys[entry.key] !== undefined
                 ? expandedKeys[entry.key]
