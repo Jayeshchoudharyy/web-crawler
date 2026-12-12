@@ -5,6 +5,7 @@ export type NavSection =
   | "websites"
   | "results"
   | "insights"
+  | "code"
   | "performance"
   | "seo"
   | "links"

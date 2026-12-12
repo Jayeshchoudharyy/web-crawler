@@ -120,6 +120,50 @@ export interface BrokenLinkItem {
   error?: string | null;
 }
 
+export type CodeIssueCategory =
+  | "html"
+  | "javascript"
+  | "css"
+  | "assets"
+  | "links"
+  | "security"
+  | "accessibility";
+
+export interface CodeAnalysisIssue {
+  id: string;
+  category: CodeIssueCategory;
+  severity: "critical" | "warning" | "info";
+  title: string;
+  line: number | null;
+  brokenCode: string;
+  reason: string;
+  solution: string;
+  fixedCode: string | null;
+}
+
+export interface CodeAnalysisStats {
+  htmlLines: number;
+  htmlBytes: number;
+  scriptTags: number;
+  styleTags: number;
+  stylesheetLinks: number;
+  imageTags: number;
+  anchorTags: number;
+  formTags: number;
+  duplicateIds: number;
+}
+
+export interface CodeAnalysisAudit {
+  score: number;
+  status: "clean" | "issues_found" | "skipped";
+  totalIssues: number;
+  criticalCount: number;
+  warningCount: number;
+  infoCount: number;
+  stats: CodeAnalysisStats;
+  issues: CodeAnalysisIssue[];
+}
+
 export interface PageMetaAudit {
   title: string | null;
   hasDescription: boolean;
@@ -139,6 +183,7 @@ export interface PageMetaAudit {
   brokenExternalLinks: BrokenLinkItem[];
   seoScore: number;
   seoIssues: SeoIssue[];
+  codeAnalysis?: CodeAnalysisAudit;
 }
 
 export interface PerformanceAudit {

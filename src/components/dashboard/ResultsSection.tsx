@@ -3,6 +3,7 @@
 import { useMemo, useState } from "react";
 import {
   CheckCircle2,
+  Code2,
   CreditCard,
   Download,
   ExternalLink,
@@ -29,6 +30,7 @@ interface ResultsSectionProps {
   onRetestTarget: (targetId: number) => Promise<void>;
   onOpenReports?: () => void;
   onOpenPageInsights?: (url: string) => void;
+  onOpenCodeAnalysis?: (url: string) => void;
 }
 
 export function ResultsSection({
@@ -41,6 +43,7 @@ export function ResultsSection({
   onRetestTarget,
   onOpenReports,
   onOpenPageInsights,
+  onOpenCodeAnalysis,
 }: ResultsSectionProps) {
   const [filter, setFilter] = useState<"all" | "fail" | "pass" | "warning">(
     "all"
@@ -264,6 +267,16 @@ export function ResultsSection({
                       >
                         <Sparkles className="h-3 w-3 text-[#7047F5]" />
                         Page Insights
+                      </button>
+                    )}
+                    {onOpenCodeAnalysis && (
+                      <button
+                        type="button"
+                        onClick={() => onOpenCodeAnalysis(r.url)}
+                        className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 py-1.5 text-xs font-semibold text-[var(--text-primary)] transition hover:border-[#7047F5]/60 cursor-pointer"
+                      >
+                        <Code2 className="h-3 w-3 text-[#7047F5]" />
+                        Inspect Code
                       </button>
                     )}
                     <button

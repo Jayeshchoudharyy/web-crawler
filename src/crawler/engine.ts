@@ -13,10 +13,12 @@ import {
 import { sendEmailReport } from "@/lib/email";
 import { describeHttpStatus, describeNetworkError } from "@/lib/http-codes";
 import { sendTelegramAlert } from "@/lib/telegram";
+import { analyzePageCode } from "./code-analyzer";
 import type {
   BrokenLinkItem,
   ButtonAudit,
   ButtonIssue,
+  CodeAnalysisAudit,
   CrawlResultRecord,
   CrawlTarget,
   MismatchedButton,
@@ -1429,6 +1431,25 @@ async function crawlSingleTarget(
           });
         }
 
+        const failedAssetsForCode = assetChecks
+          .filter(({ check }) => !check.ok)
+          .map(({ asset, check }) => ({
+            url: asset.url,
+            status: check.statusCode,
+            resourceType: asset.type,
+            error: check.error,
+          }));
+
+        const codeAnalysis: CodeAnalysisAudit = analyzePageCode({
+          $,
+          html,
+          pageUrl: finalUrl,
+          isHttps: isHttpsPage,
+          failedAssets: failedAssetsForCode,
+          brokenLinks: [...brokenInternalLinks, ...brokenExternalLinks],
+          buttonIssues: buttons.issues,
+        });
+
         meta = {
           title,
           hasDescription,
@@ -1448,6 +1469,7 @@ async function crawlSingleTarget(
           brokenExternalLinks,
           seoScore: Math.max(0, Math.min(100, seoScore)),
           seoIssues,
+          codeAnalysis,
         };
 
         if (buttons.whatsappCheckStatus === "missing_whatsapp") {
@@ -1721,4 +1743,182 @@ export async function runFullCrawl(
     emailSent,
     emailReason,
   };
+}
+
+export interface LiveCodeAnalysisResponse {
+  url: string;
+  finalUrl: string;
+  statusCode: number;
+  responseTimeMs: number;
+  title: string | null;
+  codeAnalysis: CodeAnalysisAudit;
+}
+
+/**
+ * Fetches a single URL on demand using the crawler's retry-with-backoff fetch logic
+ * and performs complete HTML/JS/CSS/Asset/Link code analysis.
+ */
+export async function analyzeUrlCodeLive(
+  rawUrl: string
+): Promise<LiveCodeAnalysisResponse> {
+  const normalizedUrl = new URL(rawUrl).toString();
+  const timeoutMs = await getRequestTimeoutMs();
+  const jobSignal = AbortSignal.timeout(25000);
+  const maxAttempts = 1 + DEFAULT_MAX_RETRIES;
+
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    const startMs = Date.now();
+    try {
+      const res = await fetch(normalizedUrl, {
+        method: "GET",
+        redirect: "follow",
+        signal: buildCombinedSignal(timeoutMs, jobSignal),
+        headers: {
+          "User-Agent": USER_AGENT,
+          Accept:
+            "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+        },
+      });
+      const responseTimeMs = Date.now() - startMs;
+
+      if (
+        !res.ok &&
+        isRetryableHttpStatus(res.status) &&
+        attempt < maxAttempts &&
+        !jobSignal.aborted
+      ) {
+        await res.body?.cancel().catch(() => {});
+        const delay = computeFullJitterBackoffMs(
+          attempt - 1,
+          PRIMARY_RETRY_BASE_MS,
+          PRIMARY_RETRY_MAX_MS,
+          res.headers.get("retry-after")
+        );
+        if (delay !== null && (await sleepWithSignal(delay, jobSignal))) {
+          continue;
+        }
+      }
+
+      const finalUrl = res.url || normalizedUrl;
+      const html = await readBodyWithByteLimit(res, 512 * 1024);
+      const $ = cheerio.load(html);
+      const parsedFinal = new URL(finalUrl);
+      const isHttps =
+        parsedFinal.protocol === "https:" ||
+        parsedFinal.hostname === "localhost" ||
+        parsedFinal.hostname === "127.0.0.1";
+
+      const urlCache = new Map<string, Promise<ReachabilityResult>>();
+      const assetCandidates: Array<{ url: string; type: string }> = [];
+      $('link[rel="stylesheet"][href], script[src], img[src]').each((_, el) => {
+        if (assetCandidates.length >= 10) return;
+        const raw = $(el).attr("href") || $(el).attr("src");
+        if (!raw) return;
+        try {
+          const abs = new URL(raw, finalUrl).toString();
+          if (abs.startsWith("http")) {
+            assetCandidates.push({
+              url: abs,
+              type:
+                el.tagName === "script"
+                  ? "script"
+                  : el.tagName === "img"
+                    ? "image"
+                    : "stylesheet",
+            });
+          }
+        } catch {
+          // ignore
+        }
+      });
+
+      const linkCandidates: Array<{ url: string; text: string }> = [];
+      $("a[href]").each((_, el) => {
+        if (linkCandidates.length >= 8) return;
+        const raw = $(el).attr("href");
+        if (!raw || raw.startsWith("#") || raw.startsWith("javascript:") || raw.startsWith("mailto:") || raw.startsWith("tel:")) {
+          return;
+        }
+        try {
+          const abs = new URL(raw, finalUrl).toString();
+          if (abs.startsWith("http")) {
+            linkCandidates.push({
+              url: abs,
+              text: $(el).text().replace(/\s+/g, " ").trim().slice(0, 60) || abs,
+            });
+          }
+        } catch {
+          // ignore
+        }
+      });
+
+      const [assetChecks, linkChecks] = await Promise.all([
+        Promise.all(
+          assetCandidates.map(async (asset) => ({
+            asset,
+            check: await checkUrlReachabilityCached(asset.url, urlCache, 4000, false, jobSignal),
+          }))
+        ),
+        Promise.all(
+          linkCandidates.map(async (item) => ({
+            item,
+            check: await checkUrlReachabilityCached(item.url, urlCache, 4000, false, jobSignal),
+          }))
+        ),
+      ]);
+
+      const failedAssets = assetChecks
+        .filter(({ check }) => !check.ok)
+        .map(({ asset, check }) => ({
+          url: asset.url,
+          status: check.statusCode,
+          resourceType: asset.type,
+          error: check.error,
+        }));
+
+      const brokenLinks: BrokenLinkItem[] = linkChecks
+        .filter(({ check }) => !check.ok)
+        .map(({ item, check }) => ({
+          url: item.url,
+          text: item.text,
+          status: check.statusCode,
+          error: check.error,
+        }));
+
+      const codeAnalysis = analyzePageCode({
+        $,
+        html,
+        pageUrl: finalUrl,
+        isHttps,
+        failedAssets,
+        brokenLinks,
+      });
+
+      const title = $("title").first().text().trim() || null;
+
+      return {
+        url: normalizedUrl,
+        finalUrl,
+        statusCode: res.status,
+        responseTimeMs,
+        title,
+        codeAnalysis,
+      };
+    } catch (err) {
+      if (attempt < maxAttempts && !jobSignal.aborted) {
+        const delay = computeFullJitterBackoffMs(
+          attempt - 1,
+          PRIMARY_RETRY_BASE_MS,
+          PRIMARY_RETRY_MAX_MS,
+          null
+        );
+        if (delay !== null && (await sleepWithSignal(delay, jobSignal))) {
+          continue;
+        }
+      }
+      throw new Error(formatTimeoutOrNetworkError(err, timeoutMs));
+    }
+  }
+
+  throw new Error("Unable to fetch page for code analysis.");
 }

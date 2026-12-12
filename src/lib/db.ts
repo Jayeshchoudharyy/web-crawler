@@ -331,6 +331,7 @@ function normalizeMetaAudit(raw?: Partial<PageMetaAudit>): PageMetaAudit {
       : [],
     seoScore: raw?.seoScore ?? 0,
     seoIssues: Array.isArray(raw?.seoIssues) ? raw.seoIssues : [],
+    codeAnalysis: raw?.codeAnalysis,
   };
 }
 

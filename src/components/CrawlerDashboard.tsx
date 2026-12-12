@@ -5,6 +5,7 @@ import {
   Bell,
   CalendarClock,
   ClipboardCheck,
+  Code2,
   CreditCard,
   Gauge,
   Globe,
@@ -34,6 +35,7 @@ import {
   LinkMonitoringSection,
   PaymentMonitoringSection,
 } from "./dashboard/LinksAndPaymentsSection";
+import { CodeAnalysisSection } from "./dashboard/CodeAnalysisSection";
 import { OverviewSection } from "./dashboard/OverviewSection";
 import { PageInsightsSection } from "./dashboard/PageInsightsSection";
 import { PerformanceSection } from "./dashboard/PerformanceSection";
@@ -79,6 +81,7 @@ export function CrawlerDashboard({
   const [insightsInitialUrl, setInsightsInitialUrl] = useState<string | null>(
     null
   );
+  const [codeInitialUrl, setCodeInitialUrl] = useState<string | null>(null);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [notificationsOpen, setNotificationsOpen] = useState(false);
@@ -240,6 +243,10 @@ export function CrawlerDashboard({
     (sum, r) => sum + r.payment_links.filter((p) => !p.ok).length,
     0
   );
+  const codeCriticalCount = results.reduce(
+    (sum, r) => sum + (r.meta?.codeAnalysis?.criticalCount ?? 0),
+    0
+  );
 
   const navItems: Array<{
     id: NavSection;
@@ -263,6 +270,13 @@ export function CrawlerDashboard({
       badgeTone: "bg-[#EF4444]/15 text-[#EF4444]",
     },
     { id: "insights", label: "Page Insights", icon: Sparkles },
+    {
+      id: "code",
+      label: "Code Analysis",
+      icon: Code2,
+      badge: codeCriticalCount > 0 ? codeCriticalCount : undefined,
+      badgeTone: "bg-[#EF4444]/15 text-[#EF4444]",
+    },
     { id: "performance", label: "Performance Analytics", icon: Gauge },
     { id: "seo", label: "SEO Monitoring", icon: SearchCheck },
     { id: "links", label: "Link Monitoring", icon: Link2 },
@@ -588,6 +602,10 @@ export function CrawlerDashboard({
               setInsightsInitialUrl(url);
               setActiveSection("insights");
             }}
+            onOpenCodeAnalysis={(url) => {
+              setCodeInitialUrl(url);
+              setActiveSection("code");
+            }}
           />
         )}
 
@@ -596,6 +614,15 @@ export function CrawlerDashboard({
             key={insightsInitialUrl || "default"}
             targets={targets}
             initialUrl={insightsInitialUrl}
+          />
+        )}
+
+        {activeSection === "code" && (
+          <CodeAnalysisSection
+            key={codeInitialUrl || "default"}
+            targets={targets}
+            results={results}
+            initialUrl={codeInitialUrl}
           />
         )}
 
