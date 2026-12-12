@@ -572,6 +572,10 @@ export function CrawlerDashboard({
             onRefresh={() => refreshData(activeRun?.id)}
             onRunCrawl={() => handleRunCrawl()}
             onNavigate={setActiveSection}
+            onOpenCodeAnalysis={(url) => {
+              setCodeInitialUrl(url);
+              setActiveSection("code");
+            }}
           />
         )}
 

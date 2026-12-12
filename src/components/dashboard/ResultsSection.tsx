@@ -276,7 +276,9 @@ export function ResultsSection({
                         className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 py-1.5 text-xs font-semibold text-[var(--text-primary)] transition hover:border-[#7047F5]/60 cursor-pointer"
                       >
                         <Code2 className="h-3 w-3 text-[#7047F5]" />
-                        Inspect Code
+                        {r.meta.codeAnalysis
+                          ? `Inspect Code (${r.meta.codeAnalysis.totalIssues})`
+                          : "Inspect Code"}
                       </button>
                     )}
                     <button
@@ -423,15 +425,43 @@ export function ResultsSection({
                     </p>
                   </div>
 
-                  {/* Timer & SEO Info */}
+                  {/* Timer, SEO & Code Health Info */}
                   <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-3 text-xs">
                     <div className="flex items-center gap-1.5 font-semibold text-[var(--text-primary)]">
                       <Timer className="h-3.5 w-3.5 text-[var(--text-secondary)]" />
-                      <span>Diagnostics</span>
+                      <span>Diagnostics &amp; Code</span>
                     </div>
                     <p className="mt-1 truncate text-[11px] text-[var(--text-secondary)]">
                       Timer: {r.timer.status} • SEO: {r.meta.seoScore ?? 0}/100
                     </p>
+                    {r.meta.codeAnalysis && (
+                      <div className="mt-1 flex items-center justify-between gap-2 text-[11px]">
+                        <span
+                          className={`font-semibold ${
+                            r.meta.codeAnalysis.criticalCount > 0
+                              ? "text-[#EF4444]"
+                              : r.meta.codeAnalysis.totalIssues > 0
+                                ? "text-[#F59E0B]"
+                                : "text-[#10B981]"
+                          }`}
+                        >
+                          Code: {r.meta.codeAnalysis.score}/100
+                          {r.meta.codeAnalysis.totalIssues > 0
+                            ? ` • ${r.meta.codeAnalysis.totalIssues} issue(s)`
+                            : " • Clean"}
+                        </span>
+                        {onOpenCodeAnalysis &&
+                          r.meta.codeAnalysis.totalIssues > 0 && (
+                            <button
+                              type="button"
+                              onClick={() => onOpenCodeAnalysis(r.url)}
+                              className="font-semibold text-[#7047F5] hover:underline cursor-pointer"
+                            >
+                              View Fixes →
+                            </button>
+                          )}
+                      </div>
+                    )}
                   </div>
                 </div>
 

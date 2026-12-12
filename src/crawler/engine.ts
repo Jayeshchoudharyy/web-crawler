@@ -1036,17 +1036,16 @@ async function crawlSingleTarget(
       const pageLoaded = statusCode < 400;
       const contentType = response.headers.get("content-type") || "";
       const maybeHtml =
-        expectedOk &&
-        (contentType.includes("text/html") ||
-          contentType === "" ||
-          contentType.includes("application/xhtml"));
+        contentType.includes("text/html") ||
+        contentType === "" ||
+        contentType.includes("application/xhtml");
 
       const html = maybeHtml
         ? await readBodyWithByteLimit(response, 512 * 1024)
         : (await response.body?.cancel().catch(() => {}), "");
       const isHtmlPage =
         maybeHtml &&
-        (contentType.includes("text/html") || /<html|<body|<div/i.test(html));
+        (contentType.includes("text/html") || /<html|<body|<div|<head|<script/i.test(html));
       const parseStart = Date.now();
       const htmlLower = html.toLowerCase();
 
@@ -1491,6 +1490,43 @@ async function crawlSingleTarget(
             `Payment link "${bp.label}" failed: ${bp.error || bp.statusCode}`
           );
         }
+      } else {
+        // Even if the response wasn't HTML, still populate codeAnalysis cleanly
+        meta.codeAnalysis = {
+          score: pageLoaded ? 100 : 0,
+          status: pageLoaded ? "clean" : "issues_found",
+          totalIssues: pageLoaded ? 0 : 1,
+          criticalCount: pageLoaded ? 0 : 1,
+          warningCount: 0,
+          infoCount: 0,
+          stats: {
+            htmlLines: 0,
+            htmlBytes: Buffer.byteLength(html, "utf8"),
+            scriptTags: 0,
+            styleTags: 0,
+            stylesheetLinks: 0,
+            imageTags: 0,
+            anchorTags: 0,
+            formTags: 0,
+            duplicateIds: 0,
+          },
+          issues: pageLoaded
+            ? []
+            : [
+                {
+                  id: "code-http-err",
+                  category: "html",
+                  severity: "critical",
+                  title: `Page Returned ${describeHttpStatus(statusCode)} (No Inspectable HTML)`,
+                  line: null,
+                  brokenCode: `GET ${target.url} -> HTTP ${statusCode} (${contentType || "unknown content-type"})`,
+                  reason: `Server responded with ${describeHttpStatus(statusCode)} instead of valid HTML content.`,
+                  solution:
+                    "Check web server routing, permalink rules, or server logs for this URL.",
+                  fixedCode: null,
+                },
+              ],
+        };
       }
 
       const loadEventMs = Date.now() - parseStart + ttfbMs;
@@ -1596,6 +1632,40 @@ async function crawlSingleTarget(
           brokenExternalLinks: [],
           seoScore: 0,
           seoIssues: [],
+          codeAnalysis: {
+            score: 0,
+            status: "issues_found",
+            totalIssues: 1,
+            criticalCount: 1,
+            warningCount: 0,
+            infoCount: 0,
+            stats: {
+              htmlLines: 0,
+              htmlBytes: 0,
+              scriptTags: 0,
+              styleTags: 0,
+              stylesheetLinks: 0,
+              imageTags: 0,
+              anchorTags: 0,
+              formTags: 0,
+              duplicateIds: 0,
+            },
+            issues: [
+              {
+                id: "code-fetch-failed",
+                category: "html",
+                severity: "critical",
+                title: `Page Failed to Load (${errText}${retrySuffix})`,
+                line: null,
+                brokenCode: `GET ${target.url} -> ${errText}${retrySuffix}`,
+                reason:
+                  "HTML source code could not be downloaded because the request failed or timed out across all retries.",
+                solution:
+                  "Verify DNS, SSL certificate, server uptime, and firewall rules allowing crawler traffic.",
+                fixedCode: null,
+              },
+            ],
+          },
         },
         performance: {
           domContentLoadedMs: null,

@@ -1,10 +1,15 @@
 "use client";
 
+import { useState } from "react";
 import {
   Activity,
   AlertOctagon,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   Clock,
+  Code2,
+  ExternalLink,
   FileText,
   Globe,
   Link2Off,
@@ -20,6 +25,7 @@ import type {
   CrawlTarget,
 } from "@/types/crawler";
 import { ChartsSection } from "./ChartsSection";
+import { CodeIssueCard } from "./CodeAnalysisSection";
 import {
   formatShortDate,
   getNextScheduledCrawlText,
@@ -36,6 +42,7 @@ interface OverviewSectionProps {
   onRefresh: () => void;
   onRunCrawl: () => void;
   onNavigate: (section: NavSection) => void;
+  onOpenCodeAnalysis?: (url: string) => void;
 }
 
 export function OverviewSection({
@@ -48,7 +55,24 @@ export function OverviewSection({
   onRefresh,
   onRunCrawl,
   onNavigate,
+  onOpenCodeAnalysis,
 }: OverviewSectionProps) {
+  const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [expandedPages, setExpandedPages] = useState<Record<string, boolean>>(
+    {}
+  );
+
+  const handleCopyFix = async (id: string, text: string) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedId(id);
+      setTimeout(() => {
+        setCopiedId((curr) => (curr === id ? null : curr));
+      }, 1800);
+    } catch {
+      // Clipboard blocked
+    }
+  };
   const hasCrawlData = Boolean(activeRun && results.length > 0);
   const activeTargetsCount = targets.filter((t) => t.enabled === 1).length;
 
@@ -274,6 +298,14 @@ export function OverviewSection({
           <div className="flex flex-wrap items-center gap-2.5">
             <button
               type="button"
+              onClick={() => onNavigate("code")}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3.5 py-2 text-xs font-semibold text-[var(--text-primary)] transition hover:border-[#7047F5]/50 cursor-pointer"
+            >
+              <Code2 className="h-3.5 w-3.5 text-[#7047F5]" />
+              Code Analysis
+            </button>
+            <button
+              type="button"
               onClick={() => onNavigate("insights")}
               className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3.5 py-2 text-xs font-semibold text-[var(--text-primary)] transition hover:border-[#7047F5]/50 cursor-pointer"
             >
@@ -349,6 +381,190 @@ export function OverviewSection({
           );
         })}
       </div>
+
+      {/* Code Analysis Errors & Diagnostics on Overview */}
+      {hasCrawlData && (() => {
+        const analyzed = results.filter((r) => Boolean(r.meta.codeAnalysis));
+        const pagesWithErrors = analyzed
+          .filter((r) => (r.meta.codeAnalysis?.totalIssues ?? 0) > 0)
+          .sort((a, b) => {
+            const cDiff =
+              (b.meta.codeAnalysis?.criticalCount ?? 0) -
+              (a.meta.codeAnalysis?.criticalCount ?? 0);
+            if (cDiff !== 0) return cDiff;
+            return (
+              (b.meta.codeAnalysis?.totalIssues ?? 0) -
+              (a.meta.codeAnalysis?.totalIssues ?? 0)
+            );
+          });
+        const totalCritical = analyzed.reduce(
+          (s, r) => s + (r.meta.codeAnalysis?.criticalCount ?? 0),
+          0
+        );
+        const totalWarnings = analyzed.reduce(
+          (s, r) => s + (r.meta.codeAnalysis?.warningCount ?? 0),
+          0
+        );
+        const totalIss = analyzed.reduce(
+          (s, r) => s + (r.meta.codeAnalysis?.totalIssues ?? 0),
+          0
+        );
+        const avgCodeScore =
+          analyzed.length > 0
+            ? Math.round(
+                analyzed.reduce(
+                  (s, r) => s + (r.meta.codeAnalysis?.score ?? 0),
+                  0
+                ) / analyzed.length
+              )
+            : null;
+
+        return (
+          <div className="space-y-4 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5 shadow-2xs">
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+              <div className="flex items-center gap-3">
+                <span
+                  className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl ${
+                    analyzed.length === 0
+                      ? "bg-[#7047F5]/15 text-[#7047F5]"
+                      : totalCritical > 0
+                        ? "bg-[#EF4444]/15 text-[#EF4444]"
+                        : totalIss > 0
+                          ? "bg-[#F59E0B]/15 text-[#F59E0B]"
+                          : "bg-[#10B981]/15 text-[#10B981]"
+                  }`}
+                >
+                  <Code2 className="h-5 w-5" />
+                </span>
+                <div>
+                  <h2 className="text-sm font-bold text-[var(--text-primary)] sm:text-base">
+                    Page Code Analysis Results
+                    {avgCodeScore !== null ? ` • Avg Score ${avgCodeScore}/100` : ""}
+                  </h2>
+                  <p className="mt-0.5 text-xs text-[var(--text-secondary)]">
+                    {analyzed.length === 0
+                      ? "Code analysis has not run yet for this crawl snapshot. Click Run Crawl Now to inspect HTML, JS, CSS, and assets across all pages."
+                      : totalIss === 0
+                        ? `All ${analyzed.length} crawled page(s) passed with zero HTML, JS, CSS, or broken-asset code errors.`
+                        : `Found ${totalIss} code issue(s) across ${pagesWithErrors.length} page(s) (${totalCritical} critical, ${totalWarnings} warning) with broken snippets & fixes below.`}
+                  </p>
+                </div>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                {analyzed.length > 0 && (
+                  <span className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface-secondary)] px-2.5 py-1 text-[11px] font-semibold text-[var(--text-primary)]">
+                    {analyzed.length}/{results.length} Analyzed
+                  </span>
+                )}
+                <button
+                  type="button"
+                  onClick={() => onNavigate("code")}
+                  className="inline-flex shrink-0 items-center gap-1.5 rounded-lg bg-[#7047F5] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#8B5CF6] cursor-pointer"
+                >
+                  Open Full Code Studio →
+                </button>
+              </div>
+            </div>
+
+            {pagesWithErrors.length > 0 && (
+              <div className="space-y-3 border-t border-[var(--border-subtle)] pt-4">
+                {pagesWithErrors.map((r, idx) => {
+                  const ca = r.meta.codeAnalysis!;
+                  const pageKey = `${r.target_id}-${idx}`;
+                  const showAll = Boolean(expandedPages[pageKey]);
+                  const visibleIssues = showAll
+                    ? ca.issues
+                    : ca.issues.slice(0, 2);
+
+                  return (
+                    <div
+                      key={pageKey}
+                      className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface-secondary)]/30 p-4"
+                    >
+                      <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+                        <div className="min-w-0">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="truncate text-xs font-bold text-[var(--text-primary)] sm:text-sm">
+                              {r.target_name}
+                            </span>
+                            <span
+                              className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                                ca.criticalCount > 0
+                                  ? "bg-[#EF4444]/15 text-[#EF4444]"
+                                  : "bg-[#F59E0B]/15 text-[#F59E0B]"
+                              }`}
+                            >
+                              Code Score: {ca.score}/100 • {ca.totalIssues}{" "}
+                              issue(s)
+                            </span>
+                          </div>
+                          <a
+                            href={r.url}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="mt-0.5 inline-flex items-center gap-1 break-all text-[11px] text-[#7047F5] hover:underline"
+                          >
+                            {r.url}
+                            <ExternalLink className="h-3 w-3 shrink-0" />
+                          </a>
+                        </div>
+                        <div className="flex shrink-0 flex-wrap items-center gap-2">
+                          {ca.issues.length > 2 && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setExpandedPages((prev) => ({
+                                  ...prev,
+                                  [pageKey]: !showAll,
+                                }))
+                              }
+                              className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 py-1 text-[11px] font-semibold text-[var(--text-primary)] cursor-pointer"
+                            >
+                              {showAll ? (
+                                <>
+                                  Show Fewer <ChevronUp className="h-3 w-3" />
+                                </>
+                              ) : (
+                                <>
+                                  Show All {ca.issues.length}{" "}
+                                  <ChevronDown className="h-3 w-3" />
+                                </>
+                              )}
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() =>
+                              onOpenCodeAnalysis
+                                ? onOpenCodeAnalysis(r.url)
+                                : onNavigate("code")
+                            }
+                            className="inline-flex items-center gap-1 rounded-lg bg-[#7047F5]/10 px-2.5 py-1 text-[11px] font-semibold text-[#7047F5] hover:bg-[#7047F5]/20 cursor-pointer"
+                          >
+                            Inspect in Studio →
+                          </button>
+                        </div>
+                      </div>
+
+                      <div className="mt-3 space-y-2.5">
+                        {visibleIssues.map((iss) => (
+                          <CodeIssueCard
+                            key={iss.id}
+                            issue={iss}
+                            copyKey={`ov-${pageKey}-${iss.id}`}
+                            copiedId={copiedId}
+                            onCopy={(id, text) => void handleCopyFix(id, text)}
+                          />
+                        ))}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        );
+      })()}
 
       {/* Historical Charts */}
       <ChartsSection

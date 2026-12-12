@@ -65,6 +65,122 @@ const CATEGORY_BADGE_TONES: Record<CodeIssueCategory, string> = {
   accessibility: "bg-[#10B981]/15 text-[#10B981]",
 };
 
+export function CodeIssueCard({
+  issue,
+  copyKey,
+  copiedId,
+  onCopy,
+}: {
+  issue: CodeAnalysisIssue;
+  copyKey: string;
+  copiedId: string | null;
+  onCopy: (id: string, text: string) => void;
+}) {
+  const isCopied = copiedId === copyKey;
+
+  const sevStyles =
+    issue.severity === "critical"
+      ? {
+          border: "border-[#EF4444]/35",
+          badge: "bg-[#EF4444]/15 text-[#EF4444]",
+          icon: <XCircle className="h-4 w-4 shrink-0 text-[#EF4444]" />,
+        }
+      : issue.severity === "warning"
+        ? {
+            border: "border-[#F59E0B]/35",
+            badge: "bg-[#F59E0B]/15 text-[#F59E0B]",
+            icon: (
+              <AlertTriangle className="h-4 w-4 shrink-0 text-[#F59E0B]" />
+            ),
+          }
+        : {
+            border: "border-[var(--border-subtle)]",
+            badge: "bg-[#7047F5]/15 text-[#7047F5]",
+            icon: <Info className="h-4 w-4 shrink-0 text-[#7047F5]" />,
+          };
+
+  return (
+    <div
+      className={`rounded-xl border ${sevStyles.border} bg-[var(--bg-surface-secondary)]/35 p-4 text-xs`}
+    >
+      <div className="flex flex-wrap items-center gap-2">
+        {sevStyles.icon}
+        <span className="font-bold text-[var(--text-primary)]">
+          {issue.title}
+        </span>
+        <span
+          className={`rounded-full px-2 py-0.5 text-[10px] font-bold uppercase ${sevStyles.badge}`}
+        >
+          {issue.severity}
+        </span>
+        <span
+          className={`rounded-full px-2 py-0.5 text-[10px] font-semibold uppercase ${CATEGORY_BADGE_TONES[issue.category]}`}
+        >
+          {issue.category}
+        </span>
+        {issue.line !== null && (
+          <span className="ml-auto rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 py-0.5 font-mono text-[11px] font-semibold text-[var(--text-secondary)]">
+            Line {issue.line}
+          </span>
+        )}
+      </div>
+
+      <p className="mt-2.5 leading-relaxed text-[var(--text-secondary)]">
+        <strong className="text-[var(--text-primary)]">Error Details:</strong>{" "}
+        {issue.reason}
+      </p>
+
+      <div className="mt-3 rounded-lg border border-[#EF4444]/30 bg-[#EF4444]/5 p-3">
+        <div className="mb-1.5 flex items-center justify-between text-[11px] font-semibold text-[#EF4444]">
+          <span className="inline-flex items-center gap-1.5">
+            <FileCode2 className="h-3.5 w-3.5" />
+            Broken Code {issue.line !== null ? `(Line ${issue.line})` : ""}
+          </span>
+        </div>
+        <pre className="overflow-x-auto whitespace-pre-wrap break-all font-mono text-[11px] leading-relaxed text-[var(--text-primary)]">
+          <code>{issue.brokenCode}</code>
+        </pre>
+      </div>
+
+      <div className="mt-2.5 rounded-lg border border-[#10B981]/30 bg-[#10B981]/5 p-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-[#10B981]">
+            <Wrench className="h-3.5 w-3.5" />
+            Recommended Solution
+          </span>
+          {issue.fixedCode && (
+            <button
+              type="button"
+              onClick={() => onCopy(copyKey, issue.fixedCode!)}
+              className="inline-flex items-center gap-1 rounded-md border border-[#10B981]/35 bg-[var(--bg-surface)] px-2 py-0.5 text-[11px] font-semibold text-[#10B981] hover:bg-[#10B981]/10 cursor-pointer"
+            >
+              {isCopied ? (
+                <>
+                  <Check className="h-3 w-3" />
+                  Copied Fix
+                </>
+              ) : (
+                <>
+                  <Copy className="h-3 w-3" />
+                  Copy Fix
+                </>
+              )}
+            </button>
+          )}
+        </div>
+        <p className="mt-1.5 leading-relaxed text-[var(--text-primary)]">
+          {issue.solution}
+        </p>
+        {issue.fixedCode && (
+          <pre className="mt-2 overflow-x-auto whitespace-pre-wrap break-all rounded-md border border-[#10B981]/25 bg-[var(--bg-surface)] p-2.5 font-mono text-[11px] leading-relaxed text-[#10B981]">
+            <code>{issue.fixedCode}</code>
+          </pre>
+        )}
+      </div>
+    </div>
+  );
+}
+
 export function CodeAnalysisSection({
   targets,
   results,
@@ -184,8 +300,14 @@ export function CodeAnalysisSection({
       });
     }
 
+    if (initialUrl) {
+      list.sort((a, b) =>
+        a.url === initialUrl ? -1 : b.url === initialUrl ? 1 : 0
+      );
+    }
+
     return list;
-  }, [customUrls, liveMap, results, targets]);
+  }, [customUrls, initialUrl, liveMap, results, targets]);
 
   const analyzedEntries = entries.filter((e) => e.codeAnalysis !== null);
   const cleanCount = analyzedEntries.filter(
@@ -261,119 +383,15 @@ export function CodeAnalysisSection({
     }
   };
 
-  const renderIssueCard = (entryKey: string, iss: CodeAnalysisIssue) => {
-    const uniqueCopyId = `${entryKey}-${iss.id}`;
-    const isCopied = copiedId === uniqueCopyId;
-
-    const sevStyles =
-      iss.severity === "critical"
-        ? {
-            border: "border-[#EF4444]/35",
-            badge: "bg-[#EF4444]/15 text-[#EF4444]",
-            icon: <XCircle className="h-4 w-4 shrink-0 text-[#EF4444]" />,
-          }
-        : iss.severity === "warning"
-          ? {
-              border: "border-[#F59E0B]/35",
-              badge: "bg-[#F59E0B]/15 text-[#F59E0B]",
-              icon: (
-                <AlertTriangle className="h-4 w-4 shrink-0 text-[#F59E0B]" />
-              ),
-            }
-          : {
-              border: "border-[var(--border-subtle)]",
-              badge: "bg-[#7047F5]/15 text-[#7047F5]",
-              icon: <Info className="h-4 w-4 shrink-0 text-[#7047F5]" />,
-            };
-
-    return (
-      <div
-        key={iss.id}
-        className={`rounded-xl border ${sevStyles.border} bg-[var(--bg-surface-secondary)]/35 p-4 text-xs`}
-      >
-        {/* Header Badges */}
-        <div className="flex flex-wrap items-center gap-2">
-          {sevStyles.icon}
-          <span className="font-bold text-[var(--text-primary)]">
-            {iss.title}
-          </span>
-          <span
-            className={`rounded-full px-2 py-0.5 text-[10px] font-bold uppercase ${sevStyles.badge}`}
-          >
-            {iss.severity}
-          </span>
-          <span
-            className={`rounded-full px-2 py-0.5 text-[10px] font-semibold uppercase ${CATEGORY_BADGE_TONES[iss.category]}`}
-          >
-            {iss.category}
-          </span>
-          {iss.line !== null && (
-            <span className="ml-auto rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 py-0.5 font-mono text-[11px] font-semibold text-[var(--text-secondary)]">
-              Line {iss.line}
-            </span>
-          )}
-        </div>
-
-        {/* Why it is broken */}
-        <p className="mt-2.5 leading-relaxed text-[var(--text-secondary)]">
-          <strong className="text-[var(--text-primary)]">
-            Error Details:
-          </strong>{" "}
-          {iss.reason}
-        </p>
-
-        {/* Broken Code Snippet */}
-        <div className="mt-3 rounded-lg border border-[#EF4444]/30 bg-[#EF4444]/5 p-3">
-          <div className="mb-1.5 flex items-center justify-between text-[11px] font-semibold text-[#EF4444]">
-            <span className="inline-flex items-center gap-1.5">
-              <FileCode2 className="h-3.5 w-3.5" />
-              Broken Code {iss.line !== null ? `(Line ${iss.line})` : ""}
-            </span>
-          </div>
-          <pre className="overflow-x-auto whitespace-pre-wrap break-all font-mono text-[11px] leading-relaxed text-[var(--text-primary)]">
-            <code>{iss.brokenCode}</code>
-          </pre>
-        </div>
-
-        {/* Solution & Fixed Code */}
-        <div className="mt-2.5 rounded-lg border border-[#10B981]/30 bg-[#10B981]/5 p-3">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-[#10B981]">
-              <Wrench className="h-3.5 w-3.5" />
-              Recommended Solution
-            </span>
-            {iss.fixedCode && (
-              <button
-                type="button"
-                onClick={() => handleCopy(uniqueCopyId, iss.fixedCode!)}
-                className="inline-flex items-center gap-1 rounded-md border border-[#10B981]/35 bg-[var(--bg-surface)] px-2 py-0.5 text-[11px] font-semibold text-[#10B981] hover:bg-[#10B981]/10 cursor-pointer"
-              >
-                {isCopied ? (
-                  <>
-                    <Check className="h-3 w-3" />
-                    Copied Fix
-                  </>
-                ) : (
-                  <>
-                    <Copy className="h-3 w-3" />
-                    Copy Fix
-                  </>
-                )}
-              </button>
-            )}
-          </div>
-          <p className="mt-1.5 leading-relaxed text-[var(--text-primary)]">
-            {iss.solution}
-          </p>
-          {iss.fixedCode && (
-            <pre className="mt-2 overflow-x-auto whitespace-pre-wrap break-all rounded-md border border-[#10B981]/25 bg-[var(--bg-surface)] p-2.5 font-mono text-[11px] leading-relaxed text-[#10B981]">
-              <code>{iss.fixedCode}</code>
-            </pre>
-          )}
-        </div>
-      </div>
-    );
-  };
+  const renderIssueCard = (entryKey: string, iss: CodeAnalysisIssue) => (
+    <CodeIssueCard
+      key={iss.id}
+      issue={iss}
+      copyKey={`${entryKey}-${iss.id}`}
+      copiedId={copiedId}
+      onCopy={(id, text) => void handleCopy(id, text)}
+    />
+  );
 
   return (
     <div className="space-y-6">
@@ -589,7 +607,9 @@ export function CodeAnalysisSection({
             });
 
             const defaultExpanded =
-              entry.isLive || (ca ? ca.criticalCount > 0 || ca.totalIssues > 0 : false);
+              entry.url === initialUrl ||
+              entry.isLive ||
+              (ca ? ca.criticalCount > 0 || ca.totalIssues > 0 : false);
             const isExpanded =
               expandedKeys[entry.key] !== undefined
                 ? expandedKeys[entry.key]
@@ -607,7 +627,11 @@ export function CodeAnalysisSection({
             return (
               <div
                 key={entry.key}
-                className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5 shadow-2xs"
+                className={`rounded-2xl border bg-[var(--bg-surface)] p-5 shadow-2xs ${
+                  initialUrl && entry.url === initialUrl
+                    ? "border-[#7047F5]/60 ring-1 ring-[#7047F5]/20"
+                    : "border-[var(--border-subtle)]"
+                }`}
               >
                 {/* Page Header */}
                 <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
